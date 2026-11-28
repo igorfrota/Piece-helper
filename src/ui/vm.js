@@ -374,19 +374,22 @@ const VMUI = (() => {
         <div class="mem-bar"><i id="mmBar"></i><em id="mmAlvo"></em></div>
         <div class="mem-num right"><small>${ligar ? 'A VM precisa' : 'Memória total'}</small><b id="mmPrecisa">${ligar ? gb((m.need || 0) + FOLGA, 1) : gb(m.total, 0)}</b></div></div>
       <ol class="mem-steps">
-        <li><i>${SVG.ok}</i><div><b>Limpar a memória do Windows</b><small class="blk">Cache e programas parados. Não fecha nada e é seguro (o mesmo do SOS PC).</small></div></li>
+        <li><i>${SVG.ok}</i><div><b>Sem fechar nada</b><small class="blk">Isso o Piece Helper faz sozinho: limpa o cache do Windows, enxuga a memória dos programas abertos (eles continuam abertos) e religa a compressão de memória do Windows, se estiver desligada.</small>
+          <label class="mem-opt"><input type="checkbox" id="mmSvc" checked><span><b>Pausar serviços do Windows que guardam memória</b><small class="blk">Superfetch e a indexação da pesquisa. Voltam sozinhos quando a VM desligar.</small></span></label></div></li>
         ${m.top.length ? `<li><i>2</i><div><b>Fechar programas pesados</b> <small>(opcional: salve o que estiver aberto neles)</small>
           <div class="mem-progs">${m.top.map((p, i) => `<label class="mem-prog"><input type="checkbox" data-prog="${i}"><span>${esc(p.label)}</span><em>${gb(p.bytes, 1)}</em></label>`).join('')}</div></div></li>` : ''}
         ${podeMenos ? `<li><i>${m.top.length ? 3 : 2}</i><div><b>Memória da VM</b> <small>(se ainda faltar)</small>
-          <div class="mem-ram"><select id="mmRam">${Array.from({ length: atualGb - 2 }, (_, k) => atualGb - k).map((g) => `<option value="${g}">${g} GB${g === atualGb ? ' (como está)' : g === 3 ? ' (mínimo para jogar)' : ''}</option>`).join('')}</select></div></div></li>` : ''}
+          <div class="mem-ram"><select id="mmRam"><option value="${atualGb}">${atualGb} GB (como está)</option><option value="fit">O que couber (automático, mínimo 3 GB)</option>${Array.from({ length: atualGb - 3 }, (_, k) => atualGb - 1 - k).map((g) => `<option value="${g}">${g} GB${g === 3 ? ' (mínimo para jogar)' : ''}</option>`).join('')}</select></div></div></li>` : ''}
       </ol>
       <p class="mem-est" id="mmEst"></p>
       <div class="modal-actions"><button class="btn ghost" data-close>Cancelar</button><button class="btn primary" id="mmGo">${SVG.bolt}${ligar ? 'Liberar memória e ligar' : 'Liberar memória'}</button></div>`);
     const el = md.el;
     const calc = () => {
       const marcados = [...el.querySelectorAll('[data-prog]:checked')].map((x) => m.top[+x.dataset.prog]);
-      const ram = podeMenos ? +el.querySelector('#mmRam').value * GB : m.need;
-      const est = m.available + m.standby * 0.6 + marcados.reduce((a, p) => a + p.bytes * 0.85, 0);
+      const rv = podeMenos ? el.querySelector('#mmRam').value : '';
+      const ram = rv === 'fit' ? 3 * GB : rv ? +rv * GB : m.need;
+      const svc = el.querySelector('#mmSvc')?.checked ? 0.3 * GB : 0;
+      const est = m.available + m.standby * 0.6 + svc + marcados.reduce((a, p) => a + p.bytes * 0.85, 0);
       const alvo = (ram || 0) + FOLGA;
       el.querySelector('#mmPrecisa').textContent = ligar ? gb(alvo, 1) : gb(m.total, 0);
       const base = ligar ? Math.max(alvo, est) * 1.05 : m.total;
@@ -396,17 +399,20 @@ const VMUI = (() => {
       if (!ligar) { e.innerHTML = `Depois de limpar: <b>~${gb(est, 1)}</b> livres.`; e.className = 'mem-est'; return; }
       const ok = est >= alvo;
       e.className = 'mem-est ' + (ok ? 'ok' : 'falta');
-      e.innerHTML = ok ? `${SVG.ok}Deve sobrar <b>~${gb(est - alvo, 1)}</b> depois de ligar. Pode ligar.`
+      e.innerHTML = ok ? (rv === 'fit' ? `${SVG.ok}A VM liga com <b>~${Math.max(3, Math.floor((est - FOLGA) / GB))} GB</b>${Math.floor((est - FOLGA) / GB) >= atualGb ? ' (o normal dela)' : ''}. Pode ligar.` : `${SVG.ok}Deve sobrar <b>~${gb(est - alvo, 1)}</b> depois de ligar. Pode ligar.`)
         : `${SVG.warn}Ainda pode faltar <b>~${gb(alvo - est, 1)}</b>. Marque mais programas para fechar${podeMenos ? ' ou ligue com menos memória' : ''}.`;
     };
     el.querySelectorAll('[data-prog]').forEach((x) => (x.onchange = calc));
+    const sv = el.querySelector('#mmSvc'); if (sv) sv.onchange = calc;
     const sel = el.querySelector('#mmRam'); if (sel) sel.onchange = calc;
     calc();
     el.querySelector('#mmGo').onclick = () => {
       const close = [...el.querySelectorAll('[data-prog]:checked')].map((x) => m.top[+x.dataset.prog].name);
-      const ramGb = podeMenos ? +el.querySelector('#mmRam').value : 0;
+      const rv = podeMenos ? el.querySelector('#mmRam').value : '';
+      const ramGb = rv && rv !== 'fit' ? +rv : 0;
+      const services = !!el.querySelector('#mmSvc')?.checked;
       md.close();
-      run(V.memPrepare(name, { close, ramGb: ramGb && ramGb !== atualGb ? ramGb : 0, start: ligar }), ligar ? `Liberar memória e ligar a VM ${name}` : 'Liberar memória do PC', ligar ? () => V.open(name, false) : null);
+      run(V.memPrepare(name, { close, ramGb: ramGb && ramGb !== atualGb ? ramGb : 0, fit: rv === 'fit', services, start: ligar }), ligar ? `Liberar memória e ligar a VM ${name}` : 'Liberar memória do PC', ligar ? () => V.open(name, false) : null);
     };
   }
 

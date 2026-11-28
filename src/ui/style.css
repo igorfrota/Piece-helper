@@ -566,3 +566,7 @@ h1 { margin: 4px 0 0; display: flex; align-items: center; gap: 12px; font-size: 
 .mem-est b { color: var(--text); }
 .mem-steps small.blk { display: block; margin-top: 2px; }
 .mem-ram select { background: var(--panel2); color: var(--text); border: 1px solid var(--line2); }
+.mem-opt { display: flex; gap: 10px; align-items: flex-start; margin-top: 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); cursor: pointer; }
+.mem-opt:has(input:checked) { border-color: rgba(52, 211, 153, .45); background: rgba(16, 185, 129, .06); }
+.mem-opt input { margin-top: 3px; accent-color: var(--em); }
+.mem-opt b { font-size: 13px; }
