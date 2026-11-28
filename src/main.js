@@ -331,6 +331,7 @@ handle('vm:fixAll', async (items) => Doctor.fixAll(items, await steamPath()));
 handle('vm:repair', async (name) => Doctor.fix('vmRepair', name, await steamPath()));
 handle('vm:gameSync', async (name) => Doctor.fix('vmGame', name, await steamPath()));
 handle('vm:recreate', async (name) => Doctor.recreate(name, await steamPath()));
+handle('vm:remove', (name) => Doctor.removeVm(name));
 handle('vm:report', async () => Doctor.report(app.getPath('desktop'), app.getVersion(), await steamPath()));
 handle('shell:showItem', (p) => { if (p && fs.existsSync(p)) shell.showItemInFolder(p); });
 handle('shell:openUrl', (u) => { if (/^(https:\/\/|ms-windows-store:|ms-settings:)/i.test(String(u))) return shell.openExternal(String(u)); throw new Error('Endereço não permitido.'); });
