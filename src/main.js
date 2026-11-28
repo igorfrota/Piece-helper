@@ -310,6 +310,9 @@ handle('vm:tuneUndo', (name) => VM.tuneUndo(name));
 handle('vm:power', (name, on) => VM.power(name, on));
 handle('vm:memInfo', (name) => VM.memInfo(name));
 handle('vm:memPrepare', (name, o) => VM.memPrepare(name, o));
+handle('vm:modoOn', (o) => VM.modoOn(o));
+handle('vm:modoOff', () => VM.modoOff());
+handle('vm:modoPref', (p) => (p ? VM.setModoPref(p) : VM.modoPref()));
 handle('vm:open', (name, edit) => VM.openWindow(name, !!edit));
 handle('vm:manager', () => VM.openManager());
 handle('vm:installHelper', (name) => VM.installHelper(name));
@@ -401,6 +404,7 @@ app.whenReady().then(() => {
     setTimeout(() => { try { Updater.cleanup(); } catch { /* */ } }, 8000);
     // serviços do Windows pausados para a VM: religa se nenhuma VM estiver ligada
     setTimeout(() => { VM.memRestore(false).catch(() => {}); }, 20000);
+    setTimeout(() => { try { VM.modoInit(); } catch { /* */ } }, 15000);
     setTimeout(() => procurarAtualizacao(false).catch(() => {}), 10000);
     setInterval(() => procurarAtualizacao(false).catch(() => {}), 6 * 3600 * 1000);
   }

@@ -350,7 +350,7 @@ const VMUI = (() => {
         <div class="vh-ico">${SVG.screen}<i></i></div>
         <div class="vh-main">
           <div class="vh-title"><h2>${esc(v.name)}</h2><span class="state-tag ${running ? 'on' : ''}">${running ? 'Ligada' : v.state === 'Off' ? 'Desligada' : esc(v.state)}</span></div>
-          <div class="vh-specs"><span>${SVG.cpu}${esc(v.cpus)} núcleos</span><span>${SVG.ram}${gb(v.ram)}${v.dyn ? ' dinâmica' : ''}</span><span>${SVG.gpu}${v.gpu ? esc(v.gpu_name || 'Placa de vídeo') : 'Sem placa'}</span>${drvChip}</div>
+          <div class="vh-specs">${running ? `<button type="button" class="vchip modo ${r.modo ? 'on' : ''}" id="vmModo" title="Modo VM: deixa o PC folgado enquanto você joga">${SVG.bolt}${r.modo ? 'Modo VM ligado' : 'Ligar Modo VM'}</button>` : ''}<span>${SVG.cpu}${esc(v.cpus)} núcleos</span><span>${SVG.ram}${gb(v.ram)}${v.dyn ? ' dinâmica' : ''}</span><span>${SVG.gpu}${v.gpu ? esc(v.gpu_name || 'Placa de vídeo') : 'Sem placa'}</span>${drvChip}</div>
         </div>
         <div class="vh-acts">
           ${running ? `<button class="btn ghost" id="vmOff">${SVG.stop}Desligar</button><button class="btn primary" id="vmOpen">${SVG.screen}Abrir janela</button>`
@@ -380,6 +380,8 @@ const VMUI = (() => {
           <div class="mem-progs">${m.top.map((p, i) => `<label class="mem-prog"><input type="checkbox" data-prog="${i}"><span>${esc(p.label)}</span><em>${gb(p.bytes, 1)}</em></label>`).join('')}</div></div></li>` : ''}
         ${podeMenos ? `<li><i>${m.top.length ? 3 : 2}</i><div><b>Memória da VM</b> <small>(se ainda faltar)</small>
           <div class="mem-ram"><select id="mmRam"><option value="${atualGb}">${atualGb} GB (como está)</option><option value="fit">O que couber (automático, mínimo 3 GB)</option>${Array.from({ length: atualGb - 3 }, (_, k) => atualGb - 1 - k).map((g) => `<option value="${g}">${g} GB${g === 3 ? ' (mínimo para jogar)' : ''}</option>`).join('')}</select></div></div></li>` : ''}
+        ${ligar ? `<li><i>${SVG.bolt}</i><div><b>Modo VM enquanto você joga</b>
+          <label class="mem-opt"><input type="checkbox" id="mmModo" ${(S.data && S.data.modoPref && S.data.modoPref.auto === false) ? '' : 'checked'}><span><b>Ligar o Modo VM</b><small class="blk">Desempenho máximo de energia, prioridade para a VM, programas pesados em segundo plano mais leves (sem fechar) e limpeza automática quando a memória acabar. Tudo volta ao normal quando a VM desligar.</small></span></label></div></li>` : ''}
       </ol>
       <p class="mem-est" id="mmEst"></p>
       <div class="modal-actions"><button class="btn ghost" data-close>Cancelar</button><button class="btn primary" id="mmGo">${SVG.bolt}${ligar ? 'Liberar memória e ligar' : 'Liberar memória'}</button></div>`);
@@ -411,9 +413,41 @@ const VMUI = (() => {
       const rv = podeMenos ? el.querySelector('#mmRam').value : '';
       const ramGb = rv && rv !== 'fit' ? +rv : 0;
       const services = !!el.querySelector('#mmSvc')?.checked;
+      const modo = ligar ? !!el.querySelector('#mmModo')?.checked : false;
       md.close();
-      run(V.memPrepare(name, { close, ramGb: ramGb && ramGb !== atualGb ? ramGb : 0, fit: rv === 'fit', services, start: ligar }), ligar ? `Liberar memória e ligar a VM ${name}` : 'Liberar memória do PC', ligar ? () => V.open(name, false) : null);
+      run(V.memPrepare(name, { close, ramGb: ramGb && ramGb !== atualGb ? ramGb : 0, fit: rv === 'fit', services, start: ligar, modo }), ligar ? `Liberar memória e ligar a VM ${name}` : 'Liberar memória do PC', ligar ? () => V.open(name, false) : null);
     };
+  }
+
+  /* ---------- Modo VM ---------- */
+  async function modoDialog(r, v) {
+    let pref = (r && r.modoPref) || {};
+    try { pref = await call(V.modoPref()); } catch { /* */ }
+    const m = r && r.modo;
+    const running = v && v.state === 'Running';
+    const opt = (id, t, sub) => `<label class="mem-opt"><input type="checkbox" data-mo="${id}" ${pref[id] !== false ? 'checked' : ''}><span><b>${t}</b><small class="blk">${sub}</small></span></label>`;
+    const md = wmodal(`<h3>${SVG.bolt} Modo VM</h3>
+      <p class="fine" style="margin:-4px 0 12px">Ideias do SOS PC para jogar tranquilo com a VM ligada, <b>sem fechar nada</b>. Tudo volta ao normal sozinho quando a VM desligar.</p>
+      ${m ? `<div class="mem-est ok" style="margin:0 0 12px">${SVG.ok}Ligado há ${Math.max(1, Math.round((Date.now() - m.desde) / 60000))} min${m.limpezas ? ` · ${m.limpezas} limpeza(s) automática(s) da memória` : ''}${m.baixados && m.baixados.length ? ` · mais leves: ${esc(m.baixados.slice(0, 4).join(', '))}${m.baixados.length > 4 ? '…' : ''}` : ''}</div>` : ''}
+      ${opt('limpeza', 'Limpeza automática da memória', 'Quando a memória livre do PC cair abaixo de 12%, limpa o cache do Windows sozinho (no máximo 1 vez por minuto).')}
+      ${opt('fundo', 'Programas pesados em segundo plano mais leves', 'Navegador e outros programas grandes ficam com prioridade baixa: continuam abertos, mas não disputam com a VM. O Discord fica normal para não picotar a voz.')}
+      ${opt('prioridade', 'Prioridade para a VM', 'A VM fica acima do normal na fila do processador.')}
+      ${opt('plano', 'Energia em desempenho máximo', 'Plano de energia Alto desempenho enquanto a VM estiver ligada.')}
+      <label class="mem-opt" style="margin-top:12px"><input type="checkbox" data-mo="auto" ${pref.auto !== false ? 'checked' : ''}><span><b>Ligar sozinho sempre que a VM ligar</b></span></label>
+      <div class="modal-actions" style="margin-top:14px">${m ? '<button class="btn ghost" id="moOff">Desligar o Modo VM</button><span class="spacer" style="flex:1"></span>' : ''}
+        <button class="btn ghost" data-close>Fechar</button>
+        <button class="btn primary" id="moGo">${!m && running ? SVG.bolt + 'Ligar agora' : 'Salvar'}</button></div>`);
+    const ler = () => Object.fromEntries([...md.el.querySelectorAll('[data-mo]')].map((x) => [x.dataset.mo, x.checked]));
+    md.el.querySelector('#moGo').onclick = async () => {
+      const p = ler();
+      try {
+        await call(V.modoPref(p));
+        if (!m && running) { await call(V.modoOn(p)); toast('Modo VM ligado.'); } else toast('Preferências do Modo VM salvas.');
+      } catch (e) { toast(e.message, 'err'); }
+      md.close(); load(false);
+    };
+    const off = md.el.querySelector('#moOff');
+    if (off) off.onclick = async () => { try { await call(V.modoOff()); toast('Modo VM desligado: o PC voltou ao normal.'); } catch (e) { toast(e.message, 'err'); } md.close(); load(false); };
   }
 
   /* ---------- menu ⋯ ---------- */
@@ -482,6 +516,7 @@ const VMUI = (() => {
       recreate: async () => { if (await ask(`Refazer a VM ${esc(v.name)} do zero?`, `<p><b>Apaga a VM ${esc(v.name)} e tudo o que tem dentro dela</b> (o login da Steam e o que você instalou lá) e cria de novo com as mesmas configurações: Windows, processador, memória, placa, Steam e Grand Chase.</p><p>Use quando "Consertar a VM" não resolver. O Windows já baixado é reaproveitado.</p>`, 'Apagar e refazer')) run(V.recreate(v.name), `Refazer a VM ${v.name}`); },
     };
     on('vmOpen', () => V.open(v.name, false));
+    on('vmModo', () => modoDialog(r, v));
     on('vmOn', async (e) => {
       // antes de ligar, confere se tem memória livre (VM com placa usa memória fixa: precisa estar livre de uma vez)
       const b = e && e.currentTarget; if (b) { b.disabled = true; b.innerHTML = '<span class="spin" style="width:14px;height:14px"></span>Conferindo a memória…'; }
@@ -502,6 +537,7 @@ const VMUI = (() => {
         { icon: SVG.sliders, label: 'Processador e memória', sub: `Agora: ${v.cpus} núcleos · ${gb(v.ram)}`, run: () => tuneModal(v, r) },
       ] },
       { title: 'Manutenção', items: [
+        { icon: SVG.bolt, label: 'Modo VM', sub: r.modo ? 'Ligado: o PC está folgado para jogar' : 'Deixa o PC folgado enquanto a VM está ligada', run: () => modoDialog(r, v) },
         { icon: SVG.ram, label: 'Liberar memória do PC', sub: v.state === 'Running' ? 'Deixa a VM e o PC mais leves' : 'Antes de ligar a VM', run: async () => {
           try { memDialog(v.name, await call(V.memInfo(v.name)), v.state !== 'Running'); } catch (er) { toast(er.message, 'err'); }
         } },

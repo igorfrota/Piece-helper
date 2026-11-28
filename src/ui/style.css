@@ -570,3 +570,8 @@ h1 { margin: 4px 0 0; display: flex; align-items: center; gap: 12px; font-size: 
 .mem-opt:has(input:checked) { border-color: rgba(52, 211, 153, .45); background: rgba(16, 185, 129, .06); }
 .mem-opt input { margin-top: 3px; accent-color: var(--em); }
 .mem-opt b { font-size: 13px; }
+.vh-specs .vchip.modo { border: 1px dashed rgba(251, 191, 36, .45); background: transparent; color: var(--gold); cursor: pointer; display: inline-flex; align-items: center; gap: 5px; font: inherit; font-size: 12px; font-weight: 700; padding: 2px 9px 2px 7px; }
+.vh-specs .vchip.modo.on { border-style: solid; background: rgba(251, 191, 36, .14); }
+.vh-specs .vchip.modo svg { width: 13px; height: 13px; color: currentColor; stroke-width: 2.2; }
+h3 svg { width: 18px; height: 18px; vertical-align: -3px; stroke: var(--gold); fill: none; stroke-width: 2; }
+.mem-opt small.blk { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }

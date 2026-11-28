@@ -179,7 +179,7 @@ async function status() {
   });
   return { admin, hyperv: hv, edition: d.edition, build: d.build, threads: d.threads, ram: d.ram, vtx: d.vtx, hypervisor: d.hypervisor,
     vmerror: d.vmerror || (!admin && hv === 'on' && !vms.length ? 'admin' : null), vms, gpus, default_gpu: best ? best.id : null,
-    recommend: recommend(d.threads, d.ram) };
+    recommend: recommend(d.threads, d.ram), modo: loadState()._modoVM || null, modoPref: modoPref() };
 }
 
 function checkVersions(job, hostBuild, guestBuild) {
@@ -285,7 +285,13 @@ function power(name, on) {
   return startJob(`${on ? 'Ligar' : 'Desligar'} a VM ${name}`, async (j) => {
     j.extra = { vm: name };
     const { ok } = await runScript(j, on ? START_VM : '[void](Stop-SosVM $VMName)\n', { VMName: name });
-    if (ok && !on) { try { if (await memRestore(false)) j.log('Serviços do Windows pausados para a VM foram religados.'); } catch { /* */ } }
+    if (ok && on && modoPref().auto) { try { await modoOn(); j.log('Modo VM ligado: o PC fica mais folgado enquanto você joga.'); } catch { /* */ } }
+    if (ok && !on) {
+      try {
+        const d = await psJson("@{ on = @(Get-VM -EA SilentlyContinue | Where-Object { $_.State -eq 'Running' }).Count } | ConvertTo-Json -Compress", 30000);
+        if (!d || d.on === 0) { if (await modoOff()) j.log('Modo VM desligado: o PC voltou ao normal.'); else if (await memRestore(true)) j.log('Serviços do Windows pausados para a VM foram religados.'); }
+      } catch { /* */ }
+    }
     return ok;
   });
 }
@@ -310,10 +316,60 @@ function memPrepare(name, o = {}) {
     // serviços pausados voltam quando as VMs desligarem (ou quando o Piece Helper abrir de novo)
     const pausados = asList(result && result.pausados).filter(Boolean);
     if (pausados.length) { const st = loadState(); st._servicosPausados = [...new Set([...(st._servicosPausados || []), ...pausados])]; saveState(st); }
+    if (ok && ligar && o.modo !== false && (o.modo || modoPref().auto)) { try { await modoOn(o.modoOpts); j.log('Modo VM ligado: o PC fica mais folgado enquanto você joga.'); } catch { /* */ } }
     if (ok) j.log(ligar ? 'Pronto: VM ligada.' : 'Pronto.', 'ok');
     return ok;
   });
 }
+// ---------------------------------------------------------------- Modo VM (ideias do SOS PC)
+// Enquanto a VM está ligada: plano de energia de desempenho, prioridade para a VM, programas pesados em
+// segundo plano com prioridade baixa (sem fechar) e limpeza automática da memória quando ela acabar.
+// Tudo volta ao normal quando a VM desliga.
+const MODO_PADRAO = { auto: true, plano: true, prioridade: true, fundo: true, limpeza: true };
+function modoPref() { return { ...MODO_PADRAO, ...(loadState()._modoPref || {}) }; }
+function setModoPref(p) { const st = loadState(); st._modoPref = { ...modoPref(), ...p }; saveState(st); return st._modoPref; }
+const silencioso = () => ({ log() {}, extra: null, cancel: false, proc: null });
+const modoLoop = { timer: null, last: 0, ticks: 0 };
+async function modoOn(opcoes) {
+  const o = { ...modoPref(), ...(opcoes || {}) };
+  const atual = loadState()._modoVM;
+  if (atual) return atual;
+  const { result } = await runScript(silencioso(), ps('modo'), { Acao: 'ligar', Plano: o.plano ? '1' : '0', Prioridade: o.prioridade ? '1' : '0', Fundo: o.fundo ? '1' : '0' });
+  const st = loadState();
+  st._modoVM = { desde: Date.now(), opcoes: o, planoAntes: (result && result.planoAntes) || '', baixados: asList(result && result.baixados), limpezas: 0 };
+  saveState(st);
+  startModoLoop();
+  return st._modoVM;
+}
+async function modoOff() {
+  const st = loadState(); const m = st._modoVM;
+  if (!m) return false;
+  await runScript(silencioso(), ps('modo'), { Acao: 'desligar', PlanoAntes: m.planoAntes || '', Baixados: (m.baixados || []).join('|') });
+  const s2 = loadState(); delete s2._modoVM; saveState(s2);
+  if (modoLoop.timer) { clearInterval(modoLoop.timer); modoLoop.timer = null; }
+  try { await memRestore(true); } catch { /* */ }
+  return true;
+}
+function startModoLoop() {
+  if (modoLoop.timer || !IS_WIN) return;
+  modoLoop.timer = setInterval(async () => {
+    const m = loadState()._modoVM;
+    if (!m) { clearInterval(modoLoop.timer); modoLoop.timer = null; return; }
+    // limpeza automática: memória livre abaixo de 12% → limpa o cache (no máximo 1 vez por minuto)
+    if (m.opcoes && m.opcoes.limpeza && os.freemem() / os.totalmem() < 0.12 && Date.now() - modoLoop.last > 60000) {
+      modoLoop.last = Date.now();
+      await psJson("$Acao = 'limpar'\n" + ps('modo'), 30000);
+      const st = loadState(); if (st._modoVM) { st._modoVM.limpezas = (st._modoVM.limpezas || 0) + 1; saveState(st); }
+    }
+    // a cada minuto: se nenhuma VM estiver ligada, desfaz tudo
+    if (++modoLoop.ticks % 4 === 0) {
+      const d = await psJson("@{ on = @(Get-VM -EA SilentlyContinue | Where-Object { $_.State -eq 'Running' }).Count } | ConvertTo-Json -Compress", 30000);
+      if (d && d.on === 0) await modoOff();
+    }
+  }, 15000);
+}
+function modoInit() { if (loadState()._modoVM) startModoLoop(); }
+
 // religa os serviços pausados quando nenhuma VM estiver ligada
 async function memRestore(force) {
   const st = loadState();
@@ -726,5 +782,5 @@ function isoInfo(steamPath) {
 module.exports = {
   _int: { startJob, runScript, psJson, ps, dirs, download, loadState, saveState, GB, asList, steamGames, status, findVm, gpuUpdateRun, gpuSetupRun,
     createRun, resolveGames, gameBuild, isAdmin, IS_WIN, recommend, vdfValues, jobs, helperDir: () => HELPER_DIR, dataDir: () => DATA },
-  init, isAdmin, installHelper, helperAvailable, status, gpuSetup, gpuUpdate, gpuRemove, tune, tuneUndo, power, memInfo, memPrepare, memRestore, hypervEnable, openWindow, openManager,
+  init, isAdmin, installHelper, helperAvailable, status, gpuSetup, gpuUpdate, gpuRemove, tune, tuneUndo, power, memInfo, memPrepare, memRestore, modoOn, modoOff, modoPref, setModoPref, modoInit, hypervEnable, openWindow, openManager,
   create, precheck, isoInfo, drives, pollJob, cancelJob, _test: { unattendXml, validate, computerName, msLanguage, vdfValues, recommend } };
