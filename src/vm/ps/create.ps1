@@ -66,12 +66,13 @@ function Optimize-SosOffline([string]$root) {
 $created = $false
 Close-SosHives
 if (Get-VM -Name $VMName -EA SilentlyContinue) { throw ("Ja existe uma VM chamada '" + $VMName + "'.") }
-$vhdDir = (Get-VMHost).VirtualHardDiskPath
-if ($VhdDir) { $vhdDir = $VhdDir }
-New-Item -ItemType Directory -Force -Path $vhdDir | Out-Null
-$vhd = Join-Path $vhdDir ($VMName + '.vhdx')
+# (no PowerShell $vhdDir e $VhdDir sao a MESMA variavel: usar outro nome, senao a pasta escolhida era ignorada)
+$pastaDisco = (Get-VMHost).VirtualHardDiskPath
+if ($VhdDir) { $pastaDisco = $VhdDir }
+New-Item -ItemType Directory -Force -Path $pastaDisco | Out-Null
+$vhd = Join-Path $pastaDisco ($VMName + '.vhdx')
 if (Test-Path $vhd) { throw ('Ja existe um disco com esse nome: ' + $vhd + '. Escolha outro nome para a VM.') }
-$drv = (Get-Item $vhdDir).PSDrive
+$drv = (Get-Item $pastaDisco).PSDrive
 if ($drv.Free -lt 30GB) { throw ('Pouco espaco livre no disco ' + $drv.Name + ': (' + [math]::Round($drv.Free / 1GB) + ' GB). Precisa de pelo menos 30 GB.') }
 Write-Host ('O disco da VM vai ficar em ' + $vhd)
 
@@ -115,8 +116,27 @@ try {
         Write-Host 'Copiando o Windows para o disco da VM. Leva de 5 a 15 minutos; nao feche o Piece Helper...'
         Expand-WindowsImage -ImagePath $wim -Index $pick.ImageIndex -ApplyPath ($wL + ':\') | Out-Null
         Write-Host 'Windows copiado. Preparando a inicializacao...'
-        $bOut = bcdboot ($wL + ':\Windows') /s ($sL + ':') /f UEFI
-        if ($LASTEXITCODE -ne 0) { $bOut | ForEach-Object { Write-Host $_ }; throw 'Nao consegui preparar a inicializacao do Windows.' }
+        # Usa primeiro o bcdboot do PROPRIO Windows que foi copiado: o do PC (ex.: Windows 11 24H2) as vezes
+        # nao consegue preparar um Windows 10 ("Falha ao tentar copiar arquivos de inicializacao").
+        $bcdOk = $false; $bOut = @()
+        $bcdList = @(($wL + ':\Windows\System32\bcdboot.exe'), 'bcdboot')
+        foreach ($bcd in $bcdList) {
+            if ($bcd -ne 'bcdboot' -and -not (Test-Path $bcd)) { continue }
+            $bOut = & $bcd ($wL + ':\Windows') /s ($sL + ':') /f UEFI 2>&1
+            if ($LASTEXITCODE -ne 0) { $bOut = & $bcd ($wL + ':\Windows') /s ($sL + ':') /f UEFI /l pt-BR 2>&1 }
+            if ($LASTEXITCODE -eq 0) { $bcdOk = $true; break }
+            Write-Host ('Tentativa de inicializacao falhou (' + $bcd + '): ' + (($bOut | Out-String).Trim()))
+        }
+        if (-not $bcdOk) {
+            # ultima tentativa: formata a particao de inicializacao de novo e tenta mais uma vez
+            try { Format-Volume -DriveLetter $sL -FileSystem FAT32 -NewFileSystemLabel 'System' -Force -Confirm:$false | Out-Null } catch {}
+            foreach ($bcd in $bcdList) {
+                if ($bcd -ne 'bcdboot' -and -not (Test-Path $bcd)) { continue }
+                $bOut = & $bcd ($wL + ':\Windows') /s ($sL + ':') /f UEFI 2>&1
+                if ($LASTEXITCODE -eq 0) { $bcdOk = $true; break }
+            }
+        }
+        if (-not $bcdOk) { $bOut | ForEach-Object { Write-Host $_ }; throw 'Nao consegui preparar a inicializacao do Windows.' }
 
         Write-Host '##STEP 4'
         if ($Lite -eq '1') { Optimize-SosOffline ($wL + ':') }
