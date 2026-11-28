@@ -51,6 +51,7 @@ contextBridge.exposeInMainWorld('piece', {
     repair: (name) => call('vm:repair', name),
     gameSync: (name) => call('vm:gameSync', name),
     recreate: (name) => call('vm:recreate', name),
+    remove: (name) => call('vm:remove', name),
     report: () => call('vm:report'),
   },
   job: { poll: (id, since) => call('job:poll', id, since), cancel: (id) => call('job:cancel', id) },

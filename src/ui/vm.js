@@ -191,6 +191,17 @@ const VMUI = (() => {
   }
 
   /* ---------- carregar e desenhar ---------- */
+  // redesenha na hora com os dados que já tem (trocar de VM não precisa perguntar tudo ao Hyper-V de novo)
+  function redesenhar() {
+    const body = $('#vmBody');
+    if (!S.data) return load(false);
+    const html = render(S.data);
+    body.innerHTML = html.includes('id="vmDoctor"') ? html : '<div id="vmDoctor"></div>' + html;
+    bind(S.data);
+    paintJobs();
+    paintDoctor();
+  }
+
   async function load(spin) {
     const body = $('#vmBody');
     if (spin || !body.childElementCount) body.innerHTML = '<div class="loading"><div class="spin"></div>Procurando o Hyper-V e as máquinas virtuais…</div>';
@@ -398,7 +409,7 @@ const VMUI = (() => {
     on('vmNew', () => wizard(r));
     const v = r.vms.length ? current(r) : null;
     if (!v) return;
-    document.querySelectorAll('[data-vmsel]').forEach((b) => (b.onclick = () => { S.sel = b.dataset.vmsel; load(false); }));
+    document.querySelectorAll('[data-vmsel]').forEach((b) => (b.onclick = () => { if (S.sel === b.dataset.vmsel) return; S.sel = b.dataset.vmsel; redesenhar(); }));
     const A = {
       helper: async () => { if (await ask('Instalar o Piece Helper na VM?', `<p>A VM <b>${esc(v.name)}</b> vai ser desligada (salve o que estiver aberto nela), o Piece Helper deste PC é copiado para dentro dela, com atalho na área de trabalho, e a VM liga de novo. Se já tiver um lá, ele é atualizado para esta versão.</p><p>Dentro da VM, as contas da Steam são as que você logar lá.</p>`, 'Instalar')) run(V.installHelper(v.name), 'Piece Helper na VM'); },
       res: async () => { if (await ask('Resolução da janela da VM', '<p>Feche a janela da VM que estiver aberta (isso não desliga a VM). Na janelinha que vai abrir, arraste o controle até a resolução que quiser (ex.: <b>1280 x 720</b>), marque <b>Salvar minhas configurações</b> e clique em <b>Conectar</b>.</p>', 'Abrir')) V.open(v.name, true); },
@@ -406,6 +417,11 @@ const VMUI = (() => {
       gpuRm: async () => { if (await ask('Tirar a placa da VM?', '<p>A VM vai ser desligada e volta a funcionar sem a placa de vídeo, como era antes. Os pontos de verificação voltam a ser como estavam.</p>', 'Tirar a placa')) run(V.gpuRemove(v.name), 'Tirar a placa da VM'); },
       repair: async () => { if (await ask('Consertar a VM?', `<p>Sem apagar nada da VM <b>${esc(v.name)}</b>, o Piece Helper: confere as configurações, liga as ferramentas da VM, coloca a placa de vídeo de novo, copia os drivers atuais, religa a internet, reaplica a correção da Steam (erro LoadLibrary) e atualiza o Piece Helper dentro dela.</p><p>A VM é desligada durante o conserto: salve o que estiver aberto nela.</p>`, 'Consertar')) run(V.repair(v.name), `Consertar a VM ${v.name}`); },
       game: async () => { if (await ask('Atualizar o Grand Chase da VM?', `<p>Copia a versão do Grand Chase deste PC para a VM <b>${esc(v.name)}</b> (só os arquivos que mudaram), sem baixar de novo pela Steam dela. Feche o jogo no PC antes. A VM é desligada durante a cópia.</p>`, 'Atualizar')) run(V.gameSync(v.name), `Atualizar o GC da VM ${v.name}`); },
+      remove: async () => {
+        const disco = v.disk_gb ? ` (uns ${v.disk_gb} GB)` : '';
+        if (await ask(`Excluir a VM ${esc(v.name)}?`, `<p><b>A VM ${esc(v.name)} e tudo o que tem dentro dela vão ser apagados para sempre</b>: o disco dela${disco}, os pontos de verificação e a configuração. Não dá para desfazer.</p>
+          <p>O Hyper-V, as outras VMs e o Windows já baixado continuam no PC, então dá para criar outra VM depois sem baixar de novo.</p>`, 'Excluir para sempre')) run(V.remove(v.name), `Excluir a VM ${v.name}`);
+      },
       recreate: async () => { if (await ask(`Refazer a VM ${esc(v.name)} do zero?`, `<p><b>Apaga a VM ${esc(v.name)} e tudo o que tem dentro dela</b> (o login da Steam e o que você instalou lá) e cria de novo com as mesmas configurações: Windows, processador, memória, placa, Steam e Grand Chase.</p><p>Use quando "Consertar a VM" não resolver. O Windows já baixado é reaproveitado.</p>`, 'Apagar e refazer')) run(V.recreate(v.name), `Refazer a VM ${v.name}`); },
     };
     on('vmOpen', () => V.open(v.name, false));
@@ -430,7 +446,8 @@ const VMUI = (() => {
         { icon: SVG.doc, label: 'Gerar relatório para o suporte', sub: 'Um .zip na área de trabalho, sem senhas', run: () => makeReport() },
         { icon: SVG.ext, label: 'Gerenciador do Hyper-V', run: () => V.manager() },
         v.gpu && { icon: SVG.x, label: 'Tirar a placa da VM', run: A.gpuRm },
-        { icon: SVG.trash, label: 'Refazer a VM do zero', sub: 'Apaga e cria de novo igual', danger: true, run: A.recreate },
+        { icon: SVG.restart || SVG.refresh, label: 'Refazer a VM do zero', sub: 'Apaga e cria de novo igual', danger: true, run: A.recreate },
+        { icon: SVG.trash, label: 'Excluir a VM', sub: 'Apaga a VM e os arquivos dela do PC', danger: true, run: A.remove },
       ] },
     ]));
   }

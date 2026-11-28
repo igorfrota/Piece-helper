@@ -559,6 +559,45 @@ if ($vm) {
   });
 }
 
+// ---------------------------------------------------------------- excluir a VM de vez
+// Apaga só a VM escolhida: ela sai do Hyper-V e os arquivos dela (discos, pontos de verificação e
+// configuração) vão embora. O Hyper-V, as outras VMs e o Windows baixado (ISO) continuam.
+function removeVm(name) {
+  return I.startJob(`Excluir a VM ${name}`, async (j) => {
+    j.log(`Excluindo a VM ${name} e os arquivos dela`, 'title');
+    const r = await I.runScript(j, `$vm = Get-VM -Name $VMName -EA SilentlyContinue
+if (-not $vm) { 'A VM ja nao existe no Hyper-V.'; return }
+$cfg = $vm.Path; $snapDir = $vm.SnapshotFileLocation; $id = [string]$vm.VMId
+$disks = New-Object System.Collections.Generic.List[string]
+foreach ($d in @(Get-VMHardDiskDrive -VMName $VMName | Where-Object { $_.Path } | ForEach-Object { $_.Path })) {
+  $p = $d
+  while ($p -and -not $disks.Contains($p)) { $disks.Add($p); try { $p = (Get-VHD -Path $p -EA Stop).ParentPath } catch { $p = $null } }
+}
+foreach ($s in @(Get-VMSnapshot -VMName $VMName -EA SilentlyContinue)) {
+  foreach ($d in @(Get-VMHardDiskDrive -VMSnapshot $s -EA SilentlyContinue | Where-Object { $_.Path } | ForEach-Object { $_.Path })) { if (-not $disks.Contains($d)) { $disks.Add($d) } }
+}
+$total = 0; foreach ($d in $disks) { if (Test-Path $d) { $total += (Get-Item $d).Length } }
+if ($vm.State -ne 'Off') { Write-Host 'Desligando a VM...'; Stop-VM -Name $VMName -TurnOff -Force }
+Write-Host 'Tirando a VM do Hyper-V...'
+Remove-VM -Name $VMName -Force
+Start-Sleep -Seconds 1
+foreach ($d in $disks) {
+  for ($i = 0; $i -lt 6 -and (Test-Path $d); $i++) { Dismount-VHD -Path $d -EA SilentlyContinue; Remove-Item $d -Force -EA SilentlyContinue; if (Test-Path $d) { Start-Sleep 1 } }
+  if (Test-Path $d) { Write-Host ('Nao consegui apagar ' + $d + ' (em uso). Reinicie o PC e apague esse arquivo.') } else { Write-Host ('Apagado: ' + $d) }
+}
+# sobras da configuracao dessa VM (arquivos com o ID dela) e pastas que ficaram vazias
+foreach ($base in @($cfg, $snapDir) | Where-Object { $_ } | Select-Object -Unique) {
+  Get-ChildItem -Path $base -Recurse -Force -EA SilentlyContinue | Where-Object { $_.Name -like ('*' + $id + '*') } | Sort-Object FullName -Descending | ForEach-Object { Remove-Item $_.FullName -Recurse -Force -EA SilentlyContinue }
+}
+foreach ($d in $disks) { $dir = Split-Path $d -Parent; if ($dir -like '*\\Piece Helper\\*' -and (Test-Path $dir) -and -not (Get-ChildItem $dir -Force -EA SilentlyContinue)) { Remove-Item $dir -Force -EA SilentlyContinue } }
+'VM excluida. Espaco liberado: ' + [math]::Round($total / 1GB, 1) + ' GB.'`, { VMName: name });
+    if (!r.ok) return false;
+    const st = I.loadState(); delete st[name]; I.saveState(st);
+    j.log(`A VM ${name} foi excluída.`, 'ok');
+    return true;
+  });
+}
+
 // ---------------------------------------------------------------- relatório para o suporte
 async function report(desktopDir, appVersion, steamPath) {
   return I.startJob('Relatório para o suporte', async (j) => {
@@ -594,4 +633,4 @@ async function report(desktopDir, appVersion, steamPath) {
   });
 }
 
-module.exports = { diagnose, fix, fixAll, recreate, report, clearContinue, _test: { nvCurrent, nvClean, cmpVer, biosHelp } };
+module.exports = { diagnose, fix, fixAll, recreate, removeVm, report, clearContinue, _test: { nvCurrent, nvClean, cmpVer, biosHelp } };
