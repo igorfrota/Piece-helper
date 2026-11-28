@@ -104,7 +104,11 @@ function runScript(job, body, values = {}) {
       buf += chunk.toString('utf8');
       const parts = buf.split(/\r?\n/);
       buf = parts.pop();
-      for (const l of parts) job.log(l);
+      for (const l of parts) {
+        // marca: a VM não ligou por falta de memória livre (a tela oferece "Liberar memória e ligar")
+        if (l.trim() === '##SEM_MEMORIA') { job.extra = { ...(job.extra || {}), semMemoria: true }; continue; }
+        job.log(l);
+      }
     };
     p.stdout.on('data', feed);
     p.stderr.on('data', feed);
@@ -274,9 +278,34 @@ function tuneUndo(name) {
   });
 }
 
+const START_VM = `try { Start-VM -Name $VMName -EA Stop; 'VM ligada.' }
+catch { if ($_.Exception.Message -match '8007000E|mem') { Write-Host '##SEM_MEMORIA'; throw 'Falta memoria livre no PC para ligar a VM agora.' }; throw }
+`;
 function power(name, on) {
   return startJob(`${on ? 'Ligar' : 'Desligar'} a VM ${name}`, async (j) => {
-    const { ok } = await runScript(j, on ? "Start-VM -Name $VMName\n'VM ligada.'\n" : '[void](Stop-SosVM $VMName)\n', { VMName: name });
+    j.extra = { vm: name };
+    const { ok } = await runScript(j, on ? START_VM : '[void](Stop-SosVM $VMName)\n', { VMName: name });
+    return ok;
+  });
+}
+
+// ---------------------------------------------------------------- memória do PC para a VM (ideias do SOS PC)
+const q2 = (v) => `'${String(v == null ? '' : v).replace(/'/g, "''")}'`;
+async function memInfo(name) {
+  const d = await psJson(`$Acao = 'info'\n$VMName = ${q2(name || '')}\n` + ps('mem'), 60000);
+  if (!d) throw new Error('Não consegui ler a memória do PC.');
+  d.top = asList(d.top);
+  return d;
+}
+function memPrepare(name, o = {}) {
+  const ligar = !!(name && o.start);
+  return startJob(ligar ? `Liberar memória e ligar a VM ${name}` : 'Liberar memória do PC', async (j) => {
+    j.extra = { vm: name || null };
+    j.log(ligar ? `Liberando memória para ligar a VM ${name}` : 'Liberando a memória do PC', 'title');
+    const { ok } = await runScript(j, ps('mem'), {
+      Acao: 'preparar', VMName: name || '', Fechar: (o.close || []).join('|'), RamGB: parseInt(o.ramGb, 10) || 0, Ligar: ligar ? '1' : '0',
+    });
+    if (ok) j.log(ligar ? 'Pronto: VM ligada.' : 'Pronto.', 'ok');
     return ok;
   });
 }
@@ -679,5 +708,5 @@ function isoInfo(steamPath) {
 module.exports = {
   _int: { startJob, runScript, psJson, ps, dirs, download, loadState, saveState, GB, asList, steamGames, status, findVm, gpuUpdateRun, gpuSetupRun,
     createRun, resolveGames, gameBuild, isAdmin, IS_WIN, recommend, vdfValues, jobs, helperDir: () => HELPER_DIR, dataDir: () => DATA },
-  init, isAdmin, installHelper, helperAvailable, status, gpuSetup, gpuUpdate, gpuRemove, tune, tuneUndo, power, hypervEnable, openWindow, openManager,
+  init, isAdmin, installHelper, helperAvailable, status, gpuSetup, gpuUpdate, gpuRemove, tune, tuneUndo, power, memInfo, memPrepare, hypervEnable, openWindow, openManager,
   create, precheck, isoInfo, drives, pollJob, cancelJob, _test: { unattendXml, validate, computerName, msLanguage, vdfValues, recommend } };

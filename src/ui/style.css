@@ -533,3 +533,36 @@ h1 { margin: 4px 0 0; display: flex; align-items: center; gap: 12px; font-size: 
 .card .cur-dot { width: 7px; height: 7px; border-radius: 50%; background: #04281c; animation: curpulse 1.8s ease-in-out infinite; }
 @keyframes curpulse { 50% { opacity: .35; } }
 .card.current { background: linear-gradient(90deg, rgba(16, 185, 129, .10), transparent 55%), linear-gradient(180deg, var(--panel2), var(--panel)); }
+
+/* memória para a VM */
+.mem-meter { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--line); background: rgba(148, 163, 184, .04); margin-bottom: 14px; }
+.mem-num small { display: block; color: var(--muted); font-size: 11.5px; }
+.mem-num b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.mem-num.right { text-align: right; }
+.mem-bar { position: relative; flex: 1; height: 10px; border-radius: 99px; background: rgba(148, 163, 184, .15); }
+.mem-bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: inherit; background: linear-gradient(90deg, var(--em), var(--em2)); transition: width .25s; }
+.mem-bar em { position: absolute; top: -5px; bottom: -5px; width: 2px; margin-left: -1px; background: var(--gold); border-radius: 2px; box-shadow: 0 0 0 2px rgba(251, 191, 36, .2); }
+.mem-bar em[hidden] { display: none; }
+.mem-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.mem-steps > li { display: flex; gap: 12px; align-items: flex-start; }
+.mem-steps > li > i { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 12px; font-weight: 800; background: rgba(148, 163, 184, .14); color: var(--muted); margin-top: 1px; }
+.mem-steps > li > i svg { width: 13px; height: 13px; stroke: var(--em2); fill: none; stroke-width: 3; }
+.mem-steps b { font-size: 13.5px; }
+.mem-steps small { color: var(--muted); font-size: 12px; }
+.mem-steps > li > div { flex: 1; min-width: 0; }
+.mem-progs { display: grid; gap: 4px; margin-top: 8px; }
+.mem-prog { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 10px; border: 1px solid var(--line); cursor: pointer; font-size: 13px; }
+.mem-prog:hover { background: rgba(148, 163, 184, .06); }
+.mem-prog:has(input:checked) { border-color: rgba(52, 211, 153, .5); background: rgba(16, 185, 129, .07); }
+.mem-prog input { accent-color: var(--em); }
+.mem-prog span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mem-prog em { font-style: normal; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+.mem-ram { margin-top: 8px; }
+.mem-ram select { padding: 7px 10px; border-radius: 10px; }
+.mem-est { display: flex; align-items: center; gap: 8px; margin: 14px 0 0; padding: 10px 12px; border-radius: 10px; font-size: 13px; background: rgba(148, 163, 184, .06); color: var(--muted); }
+.mem-est svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.2; }
+.mem-est.ok { background: rgba(16, 185, 129, .1); color: var(--em2); }
+.mem-est.falta { background: rgba(251, 191, 36, .1); color: var(--gold); }
+.mem-est b { color: var(--text); }
+.mem-steps small.blk { display: block; margin-top: 2px; }
+.mem-ram select { background: var(--panel2); color: var(--text); border: 1px solid var(--line2); }
