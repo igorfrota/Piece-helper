@@ -399,6 +399,8 @@ app.whenReady().then(() => {
   // procura versão nova 10 s depois de abrir e a cada 6 horas
   if (app.isPackaged) {
     setTimeout(() => { try { Updater.cleanup(); } catch { /* */ } }, 8000);
+    // serviços do Windows pausados para a VM: religa se nenhuma VM estiver ligada
+    setTimeout(() => { VM.memRestore(false).catch(() => {}); }, 20000);
     setTimeout(() => procurarAtualizacao(false).catch(() => {}), 10000);
     setInterval(() => procurarAtualizacao(false).catch(() => {}), 6 * 3600 * 1000);
   }

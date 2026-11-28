@@ -285,6 +285,7 @@ function power(name, on) {
   return startJob(`${on ? 'Ligar' : 'Desligar'} a VM ${name}`, async (j) => {
     j.extra = { vm: name };
     const { ok } = await runScript(j, on ? START_VM : '[void](Stop-SosVM $VMName)\n', { VMName: name });
+    if (ok && !on) { try { if (await memRestore(false)) j.log('Serviços do Windows pausados para a VM foram religados.'); } catch { /* */ } }
     return ok;
   });
 }
@@ -302,12 +303,29 @@ function memPrepare(name, o = {}) {
   return startJob(ligar ? `Liberar memória e ligar a VM ${name}` : 'Liberar memória do PC', async (j) => {
     j.extra = { vm: name || null };
     j.log(ligar ? `Liberando memória para ligar a VM ${name}` : 'Liberando a memória do PC', 'title');
-    const { ok } = await runScript(j, ps('mem'), {
+    const { ok, result } = await runScript(j, ps('mem'), {
       Acao: 'preparar', VMName: name || '', Fechar: (o.close || []).join('|'), RamGB: parseInt(o.ramGb, 10) || 0, Ligar: ligar ? '1' : '0',
+      Servicos: o.services ? '1' : '0', Caber: o.fit ? '1' : '0',
     });
+    // serviços pausados voltam quando as VMs desligarem (ou quando o Piece Helper abrir de novo)
+    const pausados = asList(result && result.pausados).filter(Boolean);
+    if (pausados.length) { const st = loadState(); st._servicosPausados = [...new Set([...(st._servicosPausados || []), ...pausados])]; saveState(st); }
     if (ok) j.log(ligar ? 'Pronto: VM ligada.' : 'Pronto.', 'ok');
     return ok;
   });
+}
+// religa os serviços pausados quando nenhuma VM estiver ligada
+async function memRestore(force) {
+  const st = loadState();
+  const lista = st._servicosPausados || [];
+  if (!lista.length) return false;
+  if (!force) {
+    const d = await psJson("@{ on = @(Get-VM -EA SilentlyContinue | Where-Object { $_.State -eq 'Running' }).Count } | ConvertTo-Json -Compress", 30000);
+    if (d && d.on > 0) return false;
+  }
+  await psJson(`$Acao = 'restaurar'\n$Servicos = ${q2(lista.join('|'))}\n` + ps('mem') + "\n'{}'", 60000);
+  delete st._servicosPausados; saveState(st);
+  return true;
 }
 
 function hypervEnable() {
@@ -708,5 +726,5 @@ function isoInfo(steamPath) {
 module.exports = {
   _int: { startJob, runScript, psJson, ps, dirs, download, loadState, saveState, GB, asList, steamGames, status, findVm, gpuUpdateRun, gpuSetupRun,
     createRun, resolveGames, gameBuild, isAdmin, IS_WIN, recommend, vdfValues, jobs, helperDir: () => HELPER_DIR, dataDir: () => DATA },
-  init, isAdmin, installHelper, helperAvailable, status, gpuSetup, gpuUpdate, gpuRemove, tune, tuneUndo, power, memInfo, memPrepare, hypervEnable, openWindow, openManager,
+  init, isAdmin, installHelper, helperAvailable, status, gpuSetup, gpuUpdate, gpuRemove, tune, tuneUndo, power, memInfo, memPrepare, memRestore, hypervEnable, openWindow, openManager,
   create, precheck, isoInfo, drives, pollJob, cancelJob, _test: { unattendXml, validate, computerName, msLanguage, vdfValues, recommend } };
