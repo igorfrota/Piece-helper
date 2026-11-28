@@ -36,6 +36,8 @@ contextBridge.exposeInMainWorld('piece', {
     tune: (name, cpus, ram) => call('vm:tune', name, cpus, ram),
     tuneUndo: (name) => call('vm:tuneUndo', name),
     power: (name, on) => call('vm:power', name, on),
+    memInfo: (name) => call('vm:memInfo', name),
+    memPrepare: (name, o) => call('vm:memPrepare', name, o),
     open: (name, edit) => call('vm:open', name, edit),
     manager: () => call('vm:manager'),
     installHelper: (name) => call('vm:installHelper', name),

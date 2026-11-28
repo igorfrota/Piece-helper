@@ -117,13 +117,16 @@ const VMUI = (() => {
         acts.dataset.done = '1';
         const x = j.extra || {};
         let h = '';
-        if (!j.ok && x.retry) h += '<button class="btn primary" id="jRetry">' + SVG.refresh + 'Tentar de novo</button>';
+        const vmMem = x.semMemoria ? (x.vm || (x.retry && x.retry.opts && x.retry.opts.name)) : null;
+        if (vmMem) h += '<button class="btn primary" id="jMem">' + SVG.bolt + 'Liberar memória e ligar</button>';
+        if (!j.ok && x.retry && !vmMem) h += '<button class="btn primary" id="jRetry">' + SVG.refresh + 'Tentar de novo</button>';
         if (!j.ok) h += '<button class="btn ghost" id="jReport">' + SVG.doc + 'Gerar relatório para o suporte</button>';
         if (x.zip) h += '<button class="btn primary" id="jZip">Mostrar o arquivo</button><button class="btn ghost" id="jCopy">Copiar o resumo</button>';
         acts.insertAdjacentHTML('afterbegin', h);
         const b = (id, fn) => { const e = acts.querySelector(id); if (e) e.onclick = fn; };
         b('#jRetry', () => { viewing = null; $('#wmodal').hidden = true; run(V.create(x.retry.opts), j.title, null, x.retry); });
         b('#jReport', () => { viewing = null; $('#wmodal').hidden = true; makeReport(); });
+        b('#jMem', async () => { viewing = null; $('#wmodal').hidden = true; try { memDialog(vmMem, await call(V.memInfo(vmMem)), true); } catch (er) { toast(er.message, 'err'); } });
         b('#jZip', () => window.piece.showItem(x.zip));
         b('#jCopy', async () => { try { await navigator.clipboard.writeText(x.summary || ''); toast('Resumo copiado. Cole no Discord junto com o arquivo.'); } catch { toast('Não consegui copiar.', 'err'); } });
       }
@@ -359,6 +362,54 @@ const VMUI = (() => {
     return h + tabs + hero + '<div id="vmDoctor"></div>' + foot + tips;
   }
 
+  /* ---------- memória para a VM (ideias do SOS PC) ---------- */
+  const FOLGA = 0.7 * GB; // folga para o próprio Hyper-V e o Windows não ficarem sem nada
+  const memFalta = (m, ram) => (m.dyn || !(ram || m.need) ? 0 : (ram || m.need) + FOLGA - m.available);
+  function memDialog(name, m, ligar) {
+    const atualGb = Math.round((m.need || 0) / GB);
+    const podeMenos = ligar && !m.dyn && m.state === 'Off' && atualGb > 3;
+    const md = wmodal(`<h3>${ligar ? (memFalta(m) > 0 ? 'Falta memória livre para ligar a VM' : 'Liberar memória e ligar a VM') : 'Liberar memória do PC'}</h3>
+      <p class="fine" style="margin:-4px 0 14px">${ligar ? `A VM <b>${esc(name)}</b> usa memória fixa (por causa da placa de vídeo): ela precisa de <b>${gb(m.need, 1)}</b> livres de uma vez para ligar.` : 'Limpa a memória que o Windows deixa presa e, se quiser, fecha programas pesados.'} O Piece Helper libera o que der e ${ligar ? 'liga a VM' : 'mostra quanto liberou'}.</p>
+      <div class="mem-meter"><div class="mem-num"><small>Livre agora</small><b id="mmLivre">${gb(m.available, 1)}</b></div>
+        <div class="mem-bar"><i id="mmBar"></i><em id="mmAlvo"></em></div>
+        <div class="mem-num right"><small>${ligar ? 'A VM precisa' : 'Memória total'}</small><b id="mmPrecisa">${ligar ? gb((m.need || 0) + FOLGA, 1) : gb(m.total, 0)}</b></div></div>
+      <ol class="mem-steps">
+        <li><i>${SVG.ok}</i><div><b>Limpar a memória do Windows</b><small class="blk">Cache e programas parados. Não fecha nada e é seguro (o mesmo do SOS PC).</small></div></li>
+        ${m.top.length ? `<li><i>2</i><div><b>Fechar programas pesados</b> <small>(opcional: salve o que estiver aberto neles)</small>
+          <div class="mem-progs">${m.top.map((p, i) => `<label class="mem-prog"><input type="checkbox" data-prog="${i}"><span>${esc(p.label)}</span><em>${gb(p.bytes, 1)}</em></label>`).join('')}</div></div></li>` : ''}
+        ${podeMenos ? `<li><i>${m.top.length ? 3 : 2}</i><div><b>Memória da VM</b> <small>(se ainda faltar)</small>
+          <div class="mem-ram"><select id="mmRam">${Array.from({ length: atualGb - 2 }, (_, k) => atualGb - k).map((g) => `<option value="${g}">${g} GB${g === atualGb ? ' (como está)' : g === 3 ? ' (mínimo para jogar)' : ''}</option>`).join('')}</select></div></div></li>` : ''}
+      </ol>
+      <p class="mem-est" id="mmEst"></p>
+      <div class="modal-actions"><button class="btn ghost" data-close>Cancelar</button><button class="btn primary" id="mmGo">${SVG.bolt}${ligar ? 'Liberar memória e ligar' : 'Liberar memória'}</button></div>`);
+    const el = md.el;
+    const calc = () => {
+      const marcados = [...el.querySelectorAll('[data-prog]:checked')].map((x) => m.top[+x.dataset.prog]);
+      const ram = podeMenos ? +el.querySelector('#mmRam').value * GB : m.need;
+      const est = m.available + m.standby * 0.6 + marcados.reduce((a, p) => a + p.bytes * 0.85, 0);
+      const alvo = (ram || 0) + FOLGA;
+      el.querySelector('#mmPrecisa').textContent = ligar ? gb(alvo, 1) : gb(m.total, 0);
+      const base = ligar ? Math.max(alvo, est) * 1.05 : m.total;
+      el.querySelector('#mmBar').style.width = `${Math.min(100, (m.available / base) * 100)}%`;
+      const al = el.querySelector('#mmAlvo'); al.hidden = !ligar; al.style.left = `${Math.min(100, (alvo / base) * 100)}%`;
+      const e = el.querySelector('#mmEst');
+      if (!ligar) { e.innerHTML = `Depois de limpar: <b>~${gb(est, 1)}</b> livres.`; e.className = 'mem-est'; return; }
+      const ok = est >= alvo;
+      e.className = 'mem-est ' + (ok ? 'ok' : 'falta');
+      e.innerHTML = ok ? `${SVG.ok}Deve sobrar <b>~${gb(est - alvo, 1)}</b> depois de ligar. Pode ligar.`
+        : `${SVG.warn}Ainda pode faltar <b>~${gb(alvo - est, 1)}</b>. Marque mais programas para fechar${podeMenos ? ' ou ligue com menos memória' : ''}.`;
+    };
+    el.querySelectorAll('[data-prog]').forEach((x) => (x.onchange = calc));
+    const sel = el.querySelector('#mmRam'); if (sel) sel.onchange = calc;
+    calc();
+    el.querySelector('#mmGo').onclick = () => {
+      const close = [...el.querySelectorAll('[data-prog]:checked')].map((x) => m.top[+x.dataset.prog].name);
+      const ramGb = podeMenos ? +el.querySelector('#mmRam').value : 0;
+      md.close();
+      run(V.memPrepare(name, { close, ramGb: ramGb && ramGb !== atualGb ? ramGb : 0, start: ligar }), ligar ? `Liberar memória e ligar a VM ${name}` : 'Liberar memória do PC', ligar ? () => V.open(name, false) : null);
+    };
+  }
+
   /* ---------- menu ⋯ ---------- */
   function popMenu(anchor, groups) {
     document.getElementById('vmMenu')?.remove();
@@ -425,7 +476,15 @@ const VMUI = (() => {
       recreate: async () => { if (await ask(`Refazer a VM ${esc(v.name)} do zero?`, `<p><b>Apaga a VM ${esc(v.name)} e tudo o que tem dentro dela</b> (o login da Steam e o que você instalou lá) e cria de novo com as mesmas configurações: Windows, processador, memória, placa, Steam e Grand Chase.</p><p>Use quando "Consertar a VM" não resolver. O Windows já baixado é reaproveitado.</p>`, 'Apagar e refazer')) run(V.recreate(v.name), `Refazer a VM ${v.name}`); },
     };
     on('vmOpen', () => V.open(v.name, false));
-    on('vmOn', () => run(V.power(v.name, true), 'Ligar a VM', () => V.open(v.name, false)));
+    on('vmOn', async (e) => {
+      // antes de ligar, confere se tem memória livre (VM com placa usa memória fixa: precisa estar livre de uma vez)
+      const b = e && e.currentTarget; if (b) { b.disabled = true; b.innerHTML = '<span class="spin" style="width:14px;height:14px"></span>Conferindo a memória…'; }
+      let m = null;
+      try { m = await call(V.memInfo(v.name)); } catch { /* segue e liga */ }
+      if (b) { b.disabled = false; b.innerHTML = `${SVG.play}Ligar e abrir`; }
+      if (m && memFalta(m) > 0) return memDialog(v.name, m, true);
+      run(V.power(v.name, true), 'Ligar a VM', () => V.open(v.name, false));
+    });
     on('vmOff', async () => { if (await ask('Desligar a VM?', '<p>O Windows da VM vai desligar normalmente. Salve o que estiver aberto nela.</p>', 'Desligar')) run(V.power(v.name, false), 'Desligar a VM'); });
     on('vmGpuGo', async () => {
       const id = document.getElementById('vmGpu').value, g = r.gpus.find((x) => x.id === id);
@@ -437,6 +496,9 @@ const VMUI = (() => {
         { icon: SVG.sliders, label: 'Processador e memória', sub: `Agora: ${v.cpus} núcleos · ${gb(v.ram)}`, run: () => tuneModal(v, r) },
       ] },
       { title: 'Manutenção', items: [
+        { icon: SVG.ram, label: 'Liberar memória do PC', sub: v.state === 'Running' ? 'Deixa a VM e o PC mais leves' : 'Antes de ligar a VM', run: async () => {
+          try { memDialog(v.name, await call(V.memInfo(v.name)), v.state !== 'Running'); } catch (er) { toast(er.message, 'err'); }
+        } },
         { icon: SVG.wrench, label: 'Consertar a VM', sub: 'Confere e arruma tudo, sem apagar nada', run: A.repair },
         { icon: SVG.refresh, label: 'Atualizar o Grand Chase da VM', sub: 'Copia do PC só o que mudou', run: A.game },
         v.gpu && { icon: SVG.gpu, label: 'Atualizar drivers da VM', sub: 'Copia de novo os drivers da placa', run: A.gpuUpd },

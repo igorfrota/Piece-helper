@@ -218,5 +218,12 @@ Set-VM -Name $VMName -AutomaticCheckpointsEnabled $false -AutomaticStopAction Sh
 Enable-SosVMTools $VMName
 if ($GpuId) { Add-SosGpuAdapter $VMName $GpuId }
 Write-Host ('VM criada: ' + $Cpus + ' processadores, ' + $RamGB + ' GB de memoria, disco de ' + $DiskGB + ' GB.')
-if ($StartVM -eq '1') { Start-VM -Name $VMName; Write-Host 'VM ligada. O primeiro inicio do Windows leva alguns minutos.' }
+if ($StartVM -eq '1') {
+    try { Start-VM -Name $VMName -EA Stop; Write-Host 'VM ligada. O primeiro inicio do Windows leva alguns minutos.' }
+    catch {
+        # a VM ficou pronta; so nao ligou agora (normalmente falta memoria livre). Nao refaz nada: a tela oferece liberar e ligar.
+        if ($_.Exception.Message -match '8007000E|mem') { Write-Host '##SEM_MEMORIA'; Write-Host 'A VM foi criada, mas falta memoria livre no PC para liga-la agora.' }
+        else { Write-Host ('A VM foi criada, mas nao ligou: ' + $_.Exception.Message) }
+    }
+}
 @{ guest = $script:GuestBuild; vhd = $vhd } | ConvertTo-Json | Set-Content -Path $ResultFile -Encoding UTF8
