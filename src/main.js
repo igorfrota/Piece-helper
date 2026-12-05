@@ -327,6 +327,7 @@ handle('shell:openPath', (p) => shell.openPath(p));
 // ---------- Máquina virtual ----------
 async function steamPath() { try { return await platforms.steam.steamPath(); } catch { return null; } }
 handle('vm:status', () => VM.status());
+handle('vm:live', () => VM.live());
 handle('vm:gpuSetup', (name, gpuId) => VM.gpuSetup(name, gpuId));
 handle('vm:gpuUpdate', (name) => VM.gpuUpdate(name));
 handle('vm:gpuRemove', (name) => VM.gpuRemove(name));

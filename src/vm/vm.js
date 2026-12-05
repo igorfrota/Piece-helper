@@ -461,6 +461,19 @@ function installHelper(name) {
   });
 }
 
+// estado das VMs, rápido (para a tela acompanhar em tempo real) + se a sessão avançada está disponível
+// (EnhancedSessionModeState: 2 = disponível, 3 = desligada, 6 = ligada mas indisponível agora)
+let liveBusy = null;
+function live() {
+  if (!IS_WIN) return Promise.resolve([]);
+  if (liveBusy) return liveBusy;
+  liveBusy = psJson(`$e = @{}
+try { Get-CimInstance -Namespace root\\virtualization\\v2 -ClassName Msvm_ComputerSystem -EA Stop | ForEach-Object { $e[$_.ElementName] = [int]$_.EnhancedSessionModeState } } catch {}
+@{ vms = @(Get-VM -EA SilentlyContinue | ForEach-Object { @{ name = $_.Name; state = [string]$_.State; ess = $(if ($e.ContainsKey($_.Name)) { $e[$_.Name] } else { 0 }) } }) } | ConvertTo-Json -Compress -Depth 4`, 20000)
+    .then((d) => asList(d && d.vms)).finally(() => { liveBusy = null; });
+  return liveBusy;
+}
+
 // Abre a janela da VM. Se ela já estiver aberta, só traz para a frente (abrir uma segunda janela para a mesma VM
 // faz o Windows perguntar se quer derrubar "o outro usuário"). Para escolher a resolução: fecha a janela aberta
 // (a VM continua ligada), esquece o tamanho salvo e abre a janelinha de escolher o tamanho.
@@ -858,5 +871,5 @@ function isoInfo(steamPath) {
 module.exports = {
   _int: { startJob, runScript, psJson, ps, dirs, download, loadState, saveState, GB, asList, steamGames, status, findVm, gpuUpdateRun, gpuRollbackRun, drvWatch, gpuSetupRun,
     createRun, resolveGames, gameBuild, isAdmin, IS_WIN, recommend, vdfValues, jobs, helperDir: () => HELPER_DIR, dataDir: () => DATA },
-  init, isAdmin, installHelper, helperAvailable, status, gpuSetup, gpuUpdate, gpuRemove, tune, tuneUndo, power, memInfo, memPrepare, memRestore, modoOn, modoOff, modoPref, setModoPref, modoInit, hypervEnable, openWindow, openManager,
+  init, isAdmin, live, installHelper, helperAvailable, status, gpuSetup, gpuUpdate, gpuRemove, tune, tuneUndo, power, memInfo, memPrepare, memRestore, modoOn, modoOff, modoPref, setModoPref, modoInit, hypervEnable, openWindow, openManager,
   create, precheck, isoInfo, drives, pollJob, cancelJob, _test: { unattendXml, validate, computerName, msLanguage, vdfValues, recommend } };

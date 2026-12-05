@@ -42,6 +42,7 @@ contextBridge.exposeInMainWorld('piece', {
     modoOff: () => call('vm:modoOff'),
     modoPref: (p) => call('vm:modoPref', p),
     open: (name, edit) => call('vm:open', name, edit),
+    live: () => call('vm:live'),
     manager: () => call('vm:manager'),
     installHelper: (name) => call('vm:installHelper', name),
     hypervEnable: () => call('vm:hypervEnable'),
