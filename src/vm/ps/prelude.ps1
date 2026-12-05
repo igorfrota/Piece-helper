@@ -44,8 +44,8 @@ function Enable-SosVMTools([string]$vmName) {
         try { Enable-VMIntegrationService -VMName $vmName -Name $_.Name -EA Stop; Write-Host ('Ligado na VM: ' + $_.Name) } catch {}
     }
     try { if (-not (Get-VMHost).EnableEnhancedSessionMode) { Set-VMHost -EnableEnhancedSessionMode $true; Write-Host 'Sessao avancada ligada (copiar/colar e tela ajustavel na janela da VM).' } } catch {}
-    # VMs criadas fora do Piece Helper as vezes vem sem a sessao avancada (janela pequena que nao aumenta)
-    try { $vm = Get-VM -Name $vmName -EA Stop; if ([string]$vm.EnhancedSessionTransportType -ne 'HvSocket') { Set-VM -Name $vmName -EnhancedSessionTransportType HvSocket -EA Stop; Write-Host 'Sessao avancada liberada para esta VM.' } } catch {}
+    # (o tipo de sessao avancada da VM nao e mexido aqui: ela so funciona se a conta da VM tiver senha,
+    #  e forcar a sessao avancada numa VM sem senha deixa a janela em "A sessao foi desconectada")
     # tela da janela simples ate 1920x1080 (antes podia ficar presa em 1024x768); so da para mudar com a VM desligada
     try {
         $vm = Get-VM -Name $vmName -EA Stop

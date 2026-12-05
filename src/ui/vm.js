@@ -221,10 +221,18 @@ const VMUI = (() => {
     paintDoctor();
   }
 
+  // Mostra na hora o que já sabe (da última vez, mesmo de antes de fechar o app) e atualiza por trás.
+  let loadSeq = 0;
   async function load(spin) {
     const body = $('#vmBody');
-    if (spin || !body.childElementCount) body.innerHTML = '<div class="loading"><div class="spin"></div>Procurando o Hyper-V e as máquinas virtuais…</div>';
-    try { S.data = await call(V.status()); } catch (e) { body.innerHTML = callout('crit', 'Não consegui ler as máquinas virtuais', esc(e.message)); return; }
+    const seq = ++loadSeq;
+    if (!S.data) { try { const c = await call(V.statusCached()); if (c && Array.isArray(c.vms)) S.data = c; } catch { /* */ } }
+    if (S.data && (spin || !body.childElementCount)) redesenhar();
+    else if (!S.data && (spin || !body.childElementCount)) body.innerHTML = '<div class="loading"><div class="spin"></div>Procurando o Hyper-V e as máquinas virtuais…</div>';
+    let fresh;
+    try { fresh = await call(V.status()); } catch (e) { if (!S.data) body.innerHTML = callout('crit', 'Não consegui ler as máquinas virtuais', esc(e.message)); return; }
+    if (seq !== loadSeq) return; // outra atualização mais nova já está a caminho
+    S.data = fresh;
     const html = render(S.data);
     body.innerHTML = html.includes('id="vmDoctor"') ? html : '<div id="vmDoctor"></div>' + html;
     bind(S.data);
@@ -526,14 +534,22 @@ const VMUI = (() => {
       res: async () => {
         // sem a sessão avançada a janela não tem como escolher o tamanho: a resolução vem do Windows da VM
         let lv = null; try { lv = ((await call(V.live())) || []).find((x) => x.name === v.name); } catch { /* */ }
-        if (lv && lv.state === 'Running' && lv.ess && lv.ess !== 2) {
-          const ok = await ask('A sessão avançada não está disponível nessa VM agora', `<p>A escolha do tamanho só aparece com a <b>sessão avançada</b>. Sem ela, a janela usa a resolução do Windows <b>de dentro</b> da VM.</p>
-            <p><b>Para mudar agora:</b> dentro da VM, clique com o botão direito na área de trabalho → <b>Configurações de exibição</b> → <b>Resolução da tela</b>.</p>
-            <p><b>Para liberar a sessão avançada</b> (tamanho livre, copiar e colar, som): dentro da VM, abra Configurações → Contas → <b>Opções de entrada</b>, desligue <b>"Para maior segurança, permitir apenas a entrada do Windows Hello…"</b>, saia da conta e entre de novo com a <b>senha</b> (não o PIN). A sessão avançada não funciona com PIN nem logo depois de ligar a VM (espere a tela de entrada aparecer).</p>`, 'Abrir a janela mesmo assim');
+        const avancada = (lv ? lv.state === 'Running' && lv.ess === 2 : v.est === 'HvSocket');
+        if (!avancada) {
+          const ok = await ask('Resolução da VM', `<p>Essa VM usa a <b>janela simples</b>: o tamanho da tela é escolhido <b>dentro</b> da VM, como num PC normal.</p>
+            <p>Dentro da VM: botão direito na área de trabalho → <b>Configurações de exibição</b> → <b>Resolução da tela</b> (até 1920 x 1080).</p>
+            <p>Para escolher o tamanho por fora, com copiar e colar e som pela janela, dá para ligar a <b>sessão avançada</b> no menu ⋯ da VM. Ela precisa que a conta do Windows da VM tenha <b>senha</b>.</p>`, 'Abrir a janela');
           if (ok) V.open(v.name, false);
           return;
         }
         if (await ask('Resolução da janela da VM', '<p>A janela da VM que estiver aberta é fechada (a VM continua ligada) e o tamanho salvo antes é esquecido.</p><p>Na janelinha que vai abrir, arraste o controle até o tamanho que quiser (ex.: <b>1920 x 1080</b>, ou tudo para a direita para <b>tela cheia</b>), marque <b>Salvar minhas configurações</b> e clique em <b>Conectar</b>.</p>', 'Escolher o tamanho')) V.open(v.name, true); },
+      sess: async () => {
+        if (v.est === 'HvSocket') {
+          if (await ask('Desligar a sessão avançada?', `<p>A janela da VM <b>${esc(v.name)}</b> volta a ser a simples: a resolução é escolhida dentro da VM e copiar e colar pela janela deixa de funcionar.</p><p>Use se aparecer <b>"A sessão foi desconectada"</b> ao abrir a janela. Se a VM estiver ligada, ela pode reiniciar uma vez.</p>`, 'Desligar')) run(V.fix('vmSessOff', v.name), 'Desligar a sessão avançada');
+        } else if (await ask('Ligar a sessão avançada?', `<p>Com ela, a janela da VM deixa escolher o tamanho (ou tela cheia), copiar e colar entre o PC e a VM e ouvir o som pela janela.</p>
+            <p><b>Antes, crie uma senha</b> na conta do Windows da VM (dentro dela: Configurações → Contas → Opções de entrada → Senha). Sem senha a janela fica em <b>"A sessão foi desconectada"</b>. VMs criadas pelo Piece Helper entram sem senha.</p>
+            <p>Ao abrir a janela, entre com a senha, não com o PIN. Se a VM estiver ligada, ela pode reiniciar uma vez.</p>`, 'Ligar')) run(V.fix('vmSessOn', v.name), 'Ligar a sessão avançada');
+      },
       gpuUpd: async () => { if (await ask('Atualizar os drivers da VM?', '<p>A VM vai ser desligada (salve o que estiver aberto nela) e os drivers atuais da placa são copiados de novo para dentro dela.</p>', 'Atualizar')) run(V.gpuUpdate(v.name), 'Atualizar drivers da VM'); },
       gpuRm: async () => { if (await ask('Tirar a placa da VM?', '<p>A VM vai ser desligada e volta a funcionar sem a placa de vídeo, como era antes. Os pontos de verificação voltam a ser como estavam.</p>', 'Tirar a placa')) run(V.gpuRemove(v.name), 'Tirar a placa da VM'); },
       repair: async () => { if (await ask('Consertar a VM?', `<p>Sem apagar nada da VM <b>${esc(v.name)}</b>, o Piece Helper: confere as configurações, liga as ferramentas da VM, coloca a placa de vídeo de novo, copia os drivers atuais, religa a internet, reaplica a correção da Steam (erro LoadLibrary) e atualiza o Piece Helper dentro dela.</p><p>A VM é desligada durante o conserto: salve o que estiver aberto nela.</p>`, 'Consertar')) run(V.repair(v.name), `Consertar a VM ${v.name}`); },
@@ -564,6 +580,7 @@ const VMUI = (() => {
     on('vmMore', (e) => popMenu(e.currentTarget, [
       { title: '', items: [
         { icon: SVG.resize, label: 'Resolução da janela', sub: 'Escolher o tamanho da tela da VM', run: A.res },
+        { icon: SVG.screen, label: v.est === 'HvSocket' ? 'Desligar a sessão avançada' : 'Ligar a sessão avançada', sub: v.est === 'HvSocket' ? 'Se a janela mostra "A sessão foi desconectada"' : 'Tamanho livre, copiar e colar e som (precisa de senha na VM)', run: A.sess },
         { icon: SVG.sliders, label: 'Processador e memória', sub: `Agora: ${v.cpus} núcleos · ${gb(v.ram)}`, run: () => tuneModal(v, r) },
       ] },
       { title: 'Manutenção', items: [

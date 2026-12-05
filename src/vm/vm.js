@@ -177,9 +177,19 @@ async function status() {
     return { ...v, gpu_id: g ? g.id : null, gpu_name: g ? g.name : null, drivers, driver_copied: rec.driver || null,
       guest_build: rec.guest_build || null, tune_backup: !!(st._tune || {})[v.name] };
   });
-  return { admin, hyperv: hv, edition: d.edition, build: d.build, threads: d.threads, ram: d.ram, vtx: d.vtx, hypervisor: d.hypervisor,
+  const out = { admin, hyperv: hv, edition: d.edition, build: d.build, threads: d.threads, ram: d.ram, vtx: d.vtx, hypervisor: d.hypervisor,
     vmerror: d.vmerror || (!admin && hv === 'on' && !vms.length ? 'admin' : null), vms, gpus, default_gpu: best ? best.id : null,
     recommend: recommend(d.threads, d.ram), modo: loadState()._modoVM || null, modoPref: modoPref() };
+  if (admin && d.module) { try { writeJSON(path.join(DATA, 'vm_status_cache.json'), out); } catch { /* */ } }
+  return out;
+}
+// a última leitura (para a tela abrir na hora; a leitura nova chega logo depois)
+function statusCached() {
+  const c = readJSON(path.join(DATA, 'vm_status_cache.json'), null);
+  if (!c) return null;
+  const st = loadState();
+  c.modo = st._modoVM || null;
+  return c;
 }
 
 function checkVersions(job, hostBuild, guestBuild) {
@@ -871,5 +881,5 @@ function isoInfo(steamPath) {
 module.exports = {
   _int: { startJob, runScript, psJson, ps, dirs, download, loadState, saveState, GB, asList, steamGames, status, findVm, gpuUpdateRun, gpuRollbackRun, drvWatch, gpuSetupRun,
     createRun, resolveGames, gameBuild, isAdmin, IS_WIN, recommend, vdfValues, jobs, helperDir: () => HELPER_DIR, dataDir: () => DATA },
-  init, isAdmin, live, installHelper, helperAvailable, status, gpuSetup, gpuUpdate, gpuRemove, tune, tuneUndo, power, memInfo, memPrepare, memRestore, modoOn, modoOff, modoPref, setModoPref, modoInit, hypervEnable, openWindow, openManager,
+  init, isAdmin, live, statusCached, installHelper, helperAvailable, status, gpuSetup, gpuUpdate, gpuRemove, tune, tuneUndo, power, memInfo, memPrepare, memRestore, modoOn, modoOff, modoPref, setModoPref, modoInit, hypervEnable, openWindow, openManager,
   create, precheck, isoInfo, drives, pollJob, cancelJob, _test: { unattendXml, validate, computerName, msLanguage, vdfValues, recommend } };

@@ -301,9 +301,9 @@ $e = Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 41, 6008, 1001; S
           fix: { kind: 'job', action: 'vmCheckpoint', arg: v.name, label: 'Desligar os pontos de verificação' } });
       }
     }
-    const telaPresa = !!(v.est && v.est !== 'HvSocket');
+    const telaPresa = !!(v.vres && v.vres < 1920);
     if ((v.toolsOff && v.toolsOff.length) || d.enhanced === false || telaPresa) add({ id: `${pre}:tools`, vm: v.name, level: 'warn', title: telaPresa ? `${label}: janela da VM pequena (não aumenta)` : `${label}: ferramentas da VM desligadas`,
-      text: telaPresa ? 'Essa VM está sem a sessão avançada e com a tela presa numa resolução pequena (comum em VMs criadas fora do Piece Helper). O Piece Helper libera a sessão avançada (tela que se ajusta à janela, copiar e colar, som) e a tela até 1920x1080. Se a VM estiver ligada, ela reinicia uma vez.' : 'No Hyper-V as "VM Tools" já vêm no Windows, mas parte delas fica desligada. O Piece Helper liga todas: copiar e colar, tela que se ajusta ao tamanho da janela, som, enviar arquivos, horário certo e desligamento pelo PC.',
+      text: telaPresa ? `A tela dessa VM está limitada a ${v.vres} pixels de largura (comum em VMs criadas fora do Piece Helper), por isso a janela fica pequena. O Piece Helper libera até 1920 x 1080; depois é só escolher a resolução dentro da VM (botão direito na área de trabalho → Configurações de exibição). Se a VM estiver ligada, ela reinicia uma vez.` : 'No Hyper-V as "VM Tools" já vêm no Windows, mas parte delas fica desligada. O Piece Helper liga todas: copiar e colar, tela que se ajusta ao tamanho da janela, som, enviar arquivos, horário certo e desligamento pelo PC.',
       fix: { kind: 'job', action: 'vmTools', arg: v.name, label: 'Ligar as ferramentas da VM' } });
     if (!v.net) add({ id: `${pre}:net`, vm: v.name, level: 'warn', title: `${label}: sem internet`, text: 'A VM não está ligada a nenhuma rede. O Piece Helper liga ela na rede padrão do Hyper-V.',
       fix: { kind: 'job', action: 'vmNet', arg: v.name, label: 'Ligar a internet da VM' } });
@@ -452,6 +452,8 @@ const VM_SCRIPTS = {
   vmCheckpoint: "Set-VM -Name $VMName -CheckpointType Disabled -AutomaticCheckpointsEnabled $false\n$s = @(Get-VMSnapshot -VMName $VMName -EA SilentlyContinue)\nif ($s.Count) { 'Juntando ' + $s.Count + ' ponto(s) de verificacao ao disco...'; $s | Remove-VMSnapshot; $t = 0; while (((Get-VM -Name $VMName).Status -match 'Merg|Mescl') -and $t -lt 1800) { Start-Sleep 3; $t += 3 } }\n'Pontos de verificacao desligados.'\n",
   vmNet: "$sw = Get-VMSwitch -Name 'Default Switch' -EA SilentlyContinue\nif (-not $sw) { $sw = Get-VMSwitch | Select-Object -First 1 }\nif (-not $sw) { throw 'Nao achei a rede padrao do Hyper-V (Default Switch). Reinicie o PC e tente de novo.' }\n$na = @(Get-VMNetworkAdapter -VMName $VMName)\nif (-not $na.Count) { Add-VMNetworkAdapter -VMName $VMName -SwitchName $sw.Name } else { Connect-VMNetworkAdapter -VMName $VMName -Name $na[0].Name -SwitchName $sw.Name }\n'Internet da VM ligada na rede ' + $sw.Name + '.'\n",
   vmTools: "$script:SosPrecisaDesligar = $false\nEnable-SosVMTools $VMName\nif ($script:SosPrecisaDesligar) {\n  $was = Stop-SosVM $VMName\n  Set-VMVideo -VMName $VMName -ResolutionType Maximum -HorizontalResolution 1920 -VerticalResolution 1080\n  'Tela da VM liberada ate 1920x1080.'\n  if ($was) { Start-VM -Name $VMName; 'VM ligada de novo.' }\n}\nReset-SosVmConnect $VMName\n'Ferramentas da VM ligadas. Na proxima vez que abrir a janela da VM, escolha o tamanho da tela (ou tela cheia) e marque Salvar.'\n",
+  vmSessOn: "try { Set-VM -Name $VMName -EnhancedSessionTransportType HvSocket -EA Stop } catch { $was = Stop-SosVM $VMName; Set-VM -Name $VMName -EnhancedSessionTransportType HvSocket; if ($was) { Start-VM -Name $VMName } }\nSet-VMHost -EnableEnhancedSessionMode $true\nReset-SosVmConnect $VMName\n'Sessao avancada ligada. Na proxima vez que abrir a janela, escolha o tamanho e entre com a SENHA da conta da VM.'\n",
+  vmSessOff: "try { Set-VM -Name $VMName -EnhancedSessionTransportType VMBus -EA Stop } catch { $was = Stop-SosVM $VMName; Set-VM -Name $VMName -EnhancedSessionTransportType VMBus; if ($was) { Start-VM -Name $VMName } }\nReset-SosVmConnect $VMName\n'Sessao avancada desligada: a janela da VM volta a ser a simples (resolucao escolhida dentro da VM).'\n",
   vmFolder: "$root = $Letter + ':\\Piece Helper\\VMs'\nNew-Item -ItemType Directory -Force -Path ($root + '\\Discos') | Out-Null\nSet-VMHost -VirtualMachinePath $root -VirtualHardDiskPath ($root + '\\Discos')\n'As VMs novas vao ficar em ' + $root\n",
 };
 
@@ -517,7 +519,7 @@ async function runFix(j, action, arg, steamPath) {
     case 'driverWu': return (await I.runScript(j, I.ps('driver_wu'), {})).ok;
     case 'vmDrivers': j.log(`Atualizando os drivers da placa na VM ${arg}`, 'title'); return I.gpuUpdateRun(j, arg);
     case 'vmDriversRollback': return I.gpuRollbackRun(j, arg);
-    case 'vmCheckpoint': case 'vmNet': case 'vmTools': return (await I.runScript(j, VM_SCRIPTS[action], { VMName: arg })).ok;
+    case 'vmCheckpoint': case 'vmNet': case 'vmTools': case 'vmSessOn': case 'vmSessOff': return (await I.runScript(j, VM_SCRIPTS[action], { VMName: arg })).ok;
     case 'vmRepair': return vmRepair(j, arg, steamPath);
     case 'vmGame': return vmGame(j, arg, steamPath);
     case 'vmRam': return vmRam(j, arg);
@@ -526,7 +528,7 @@ async function runFix(j, action, arg, steamPath) {
 }
 const FIX_TITLES = { bios: 'Entrar na BIOS', reboot: 'Reiniciar o PC', hyperv: 'Ligar o Hyper-V', hvlaunch: 'Religar o Hyper-V', vmms: 'Ligar o serviço de VMs', net: 'Consertar a conexão',
   vmFolder: 'Mudar onde as VMs ficam', cleanup: 'Liberar espaço', driver: 'Driver da placa de vídeo', driverWu: 'Driver pelo Windows Update', vmDrivers: 'Drivers da VM', vmDriversRollback: 'Voltar os drivers da VM',
-  vmCheckpoint: 'Pontos de verificação da VM', vmNet: 'Internet da VM', vmTools: 'Ferramentas da VM', vmRepair: 'Consertar a VM', vmGame: 'Atualizar o GC da VM', vmRam: 'Memória da VM' };
+  vmCheckpoint: 'Pontos de verificação da VM', vmNet: 'Internet da VM', vmTools: 'Ferramentas da VM', vmSessOn: 'Ligar a sessão avançada', vmSessOff: 'Desligar a sessão avançada', vmRepair: 'Consertar a VM', vmGame: 'Atualizar o GC da VM', vmRam: 'Memória da VM' };
 
 function fix(action, arg, steamPath) {
   return I.startJob(FIX_TITLES[action] + (arg && /^vm/.test(action) ? ` (${arg})` : ''), (j) => runFix(j, action, arg, steamPath));
