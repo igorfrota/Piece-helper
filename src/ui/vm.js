@@ -190,6 +190,7 @@ const VMUI = (() => {
     try {
       const list = await call(V.live());
       if (!Array.isArray(list) || !list.length) return;
+      S.ess = Object.fromEntries(list.map((x) => [x.name, x.state === 'Running' ? x.ess : 0])); // sessão avançada funcionando de verdade (2)
       const mudou = list.length !== S.data.vms.length || list.some((x) => { const v = S.data.vms.find((y) => y.name === x.name); return !v || v.state !== x.state; });
       const ocupado = document.getElementById('vmMenu') || !document.getElementById('wmodal').hidden;
       if (mudou && !ocupado) await load(false);
@@ -579,7 +580,7 @@ const VMUI = (() => {
       helper: async () => { if (await ask('Instalar o Piece Helper na VM?', `<p>A VM <b>${esc(v.name)}</b> vai ser desligada (salve o que estiver aberto nela), o Piece Helper deste PC é copiado para dentro dela, com atalho na área de trabalho, e a VM liga de novo. Se já tiver um lá, ele é atualizado para esta versão.</p><p>Dentro da VM, as contas da Steam são as que você logar lá.</p>`, 'Instalar')) run(V.installHelper(v.name), 'Piece Helper na VM'); },
       sess: async () => {
         if (v.est === 'HvSocket') {
-          if (await ask('Desligar a sessão avançada?', `<p>A janela da VM <b>${esc(v.name)}</b> volta a ser a simples: a resolução é escolhida dentro da VM e copiar e colar pela janela deixa de funcionar.</p><p>Use se aparecer <b>"A sessão foi desconectada"</b> ao abrir a janela. Se a VM estiver ligada, ela pode reiniciar uma vez.</p>`, 'Desligar')) run(V.fix('vmSessOff', v.name), 'Desligar a sessão avançada');
+          if (await ask((S.ess || {})[v.name] === 2 ? 'Desligar a sessão avançada?' : 'Usar só a janela simples?', `<p>A VM <b>${esc(v.name)}</b> para de tentar a sessão avançada e fica só na janela simples (a resolução é escolhida dentro da VM).</p><p>É o certo para VMs sem senha, como as de jogar GC: evita a mensagem <b>"A sessão foi desconectada"</b>. Se a VM estiver ligada, ela pode reiniciar uma vez.</p>`, 'Confirmar')) run(V.fix('vmSessOff', v.name), 'Desligar a sessão avançada');
         } else if (await ask('Ligar a sessão avançada?', `<p>Com ela, a janela da VM deixa escolher o tamanho (ou tela cheia), copiar e colar entre o PC e a VM e ouvir o som pela janela.</p>
             <p><b>Antes, crie uma senha</b> na conta do Windows da VM (dentro dela: Configurações → Contas → Opções de entrada → Senha). Sem senha a janela fica em <b>"A sessão foi desconectada"</b>. VMs criadas pelo Piece Helper entram sem senha.</p>
             <p>Ao abrir a janela, entre com a senha, não com o PIN. Se a VM estiver ligada, ela pode reiniciar uma vez.</p>`, 'Ligar')) run(V.fix('vmSessOn', v.name), 'Ligar a sessão avançada');
@@ -615,7 +616,11 @@ const VMUI = (() => {
     on('vmMore', (e) => popMenu(e.currentTarget, [
       { title: '', items: [
         { icon: SVG.resize, label: 'Como ajustar a resolução', sub: 'Passo a passo para mudar o tamanho da tela da VM', run: () => resTutorial(v) },
-        { icon: SVG.screen, label: v.est === 'HvSocket' ? 'Desligar a sessão avançada' : 'Ligar a sessão avançada', sub: v.est === 'HvSocket' ? 'Se a janela mostra "A sessão foi desconectada"' : 'Tamanho livre, copiar e colar e som (precisa de senha na VM)', run: A.sess },
+        v.est === 'HvSocket' && (S.ess || {})[v.name] === 2
+          ? { icon: SVG.screen, label: 'Desligar a sessão avançada', sub: 'Em uso agora: volta para a janela simples', run: A.sess }
+          : v.est === 'HvSocket'
+            ? { icon: SVG.screen, label: 'Usar só a janela simples', sub: 'A VM ainda tenta a sessão avançada, que não conecta sem senha', run: A.sess }
+            : { icon: SVG.screen, label: 'Ligar a sessão avançada', sub: 'Só para VM com senha: tamanho livre, copiar e colar e som', run: A.sess },
         { icon: SVG.sliders, label: 'Processador e memória', sub: `Agora: ${v.cpus} núcleos · ${gb(v.ram)}`, run: () => tuneModal(v, r) },
       ] },
       { title: 'Manutenção', items: [
