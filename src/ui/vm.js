@@ -236,6 +236,7 @@ const VMUI = (() => {
       return;
     }
     if (d.error) { box.innerHTML = callout('warn', 'Não consegui examinar o PC', esc(d.error)); return; }
+    if (d.admin === false) { box.innerHTML = ''; return; } // o aviso de administrador já aparece em cima
     const bad = d.checks.filter((c) => c.level !== 'ok').sort((a, b) => (a.level === 'fail' ? 0 : 1) - (b.level === 'fail' ? 0 : 1));
     const good = d.checks.filter((c) => c.level === 'ok');
     const fixable = bad.filter((c) => c.fix && (c.fix.kind === 'job' || c.fix.kind === 'elevate') && !c.manual);
@@ -266,9 +267,12 @@ const VMUI = (() => {
     const a = c.fix.action;
     if (a === 'bios') return `<p>O PC vai reiniciar direto na BIOS. Salve o que estiver aberto.</p>${c.bios ? `<ol class="steps"><li>Na BIOS: ${c.bios.where}.</li><li>Deixe ${c.bios.opt} em <b>Enabled</b>.</li><li>Aperte <b>F10</b> e confirme para salvar e reiniciar.</li></ol>` : ''}<p>Tire uma foto destas instruções com o celular. Quando o Windows voltar, o Piece Helper abre sozinho e confere.</p>`;
     if (c.fix.reboot) return '<p>O PC vai reiniciar em 20 segundos: salve o que estiver aberto. Quando o Windows voltar, o Piece Helper abre sozinho e continua.</p>';
-    if (a === 'driver') return '<p>O Piece Helper baixa o driver oficial e instala sozinho. A tela pode piscar ou ficar preta por alguns segundos durante a instalação. As VMs que usam a placa são desligadas no fim para receber o driver novo: salve o que estiver aberto nelas.</p>';
+    if (a === 'driver') return '<p>O Piece Helper baixa o driver oficial e instala sozinho. A tela pode piscar ou ficar preta por alguns segundos durante a instalação.</p><p>Depois, <b>reinicie o PC antes de ligar a VM</b>. Quando voltar, o Piece Helper oferece atualizar os drivers dentro da VM.</p>';
+    if (a === 'vmDrivers') return `<p>A VM <b>${esc(c.vm || c.fix.arg)}</b> vai ser desligada (salve o que estiver aberto nela) e fica desligada no fim.</p><p>Os drivers que estão nela hoje ficam guardados. Ligue a VM para testar: <b>se o PC travar ou reiniciar</b>, quando voltar o Piece Helper oferece voltar os drivers que funcionavam, com um clique.</p>`;
+    if (a === 'vmTools' && /pequena/.test(c.title)) return `<p>Se a VM <b>${esc(c.vm || c.fix.arg)}</b> estiver ligada, ela reinicia uma vez (salve o que estiver aberto nela). Depois, a janela dela passa a se ajustar ao tamanho que você quiser.</p>`;
+    if (a === 'vmDriversRollback') return `<p>A VM <b>${esc(c.vm || c.fix.arg)}</b> vai ser desligada e volta para os drivers que funcionavam antes. Ela fica desligada no fim; ligue quando quiser.</p>`;
     if (a === 'cleanup') return '<p>Vai apagar: arquivos temporários do Windows, cache de atualizações já instaladas, downloads incompletos do Piece Helper e <b>esvaziar a Lixeira</b>. Seus documentos, jogos e programas não são tocados. Pode levar até 15 minutos.</p>';
-    if (/^vm(Drivers|Repair|Game|Ram|Checkpoint)$/.test(a)) return `<p>A VM <b>${esc(c.vm || c.fix.arg)}</b> vai ser desligada (salve o que estiver aberto nela) e ligada de novo no fim.</p>`;
+    if (/^vm(Repair|Game|Ram|Checkpoint)$/.test(a)) return `<p>A VM <b>${esc(c.vm || c.fix.arg)}</b> vai ser desligada (salve o que estiver aberto nela) e ligada de novo no fim.</p>`;
     return '';
   }
   async function doFix(c) {
@@ -681,17 +685,18 @@ const VMUI = (() => {
     };
   }
 
-  // ao abrir o app: confere sozinho. Drivers da VM desatualizados com a VM desligada são atualizados na hora;
-  // o resto aparece no menu (ponto amarelo) e na tela de Máquina virtual com o botão que resolve.
+  // ao abrir o app: confere sozinho e só avisa. Nada é feito sem o usuário clicar (antes os drivers da VM
+  // eram atualizados sozinhos, e quando o driver novo travava o PC isso se repetia a cada vez que o app abria).
+  // Sem administrador não confere: o Windows esconde as informações e daria avisos falsos.
   setTimeout(async () => {
     try {
       const r = await call(V.status());
-      if (!r.vms.length) return;
+      if (!r.vms.length || !r.admin) return;
       await diagnose();
       const bad = (S.doc.checks || []).filter((c) => c.level !== 'ok');
-      const auto = r.admin ? bad.filter((c) => /:drv$/.test(c.id) && c.level === 'fail' && (r.vms.find((v) => v.name === c.vm) || {}).state === 'Off') : [];
-      for (const c of auto) { toast(`O driver da placa mudou: atualizando a VM ${c.vm} sozinho.`, 'ok', 7000); track(await call(V.fix('vmDrivers', c.vm)), `Drivers da VM ${c.vm}`); }
-      const rest = bad.filter((c) => !auto.includes(c) && (c.vm || c.id === 'driver' || c.id === 'hvlaunch' || c.id === 'vmms'));
+      const crash = bad.find((c) => /:drvcrash$/.test(c.id));
+      if (crash) { toast(`O PC travou depois de atualizar os drivers da VM ${crash.vm}. Abra "Máquina virtual" para voltar os drivers que funcionavam.`, 'warn', 12000); return; }
+      const rest = bad.filter((c) => c.vm || c.id === 'driver' || c.id === 'hvlaunch' || c.id === 'vmms');
       if (rest.length) toast(`O Piece Helper achou ${rest.length === 1 ? '1 coisa' : rest.length + ' coisas'} para resolver na máquina virtual. Abra "Máquina virtual" e clique em Resolver.`, 'warn', 9000);
     } catch { /* sem Hyper-V: nada a avisar */ }
   }, 9000);

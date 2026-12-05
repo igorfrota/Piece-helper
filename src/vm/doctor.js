@@ -8,6 +8,7 @@ const path = require('path');
 const https = require('https');
 const { execFile, spawn } = require('child_process');
 const VM = require('./vm');
+const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const I = VM._int;
 const GB = I.GB;
@@ -137,7 +138,11 @@ function biosHelp(d) {
 
 async function diagnose(steamPath) {
   if (!I.IS_WIN) return { checks: [], summary: { fail: 0, warn: 0 }, vmsChecked: false };
-  const [admin, d0, net] = await Promise.all([I.isAdmin(), I.psJson(I.ps('diag'), 150000), online()]);
+  const admin = await I.isAdmin();
+  // sem administrador o Windows esconde as informações da placa e das VMs, então qualquer conferência
+  // sairia com "problemas" que não existem. Nesse caso não confere nada: a tela só pede para abrir como administrador.
+  if (!admin) return { checks: [], summary: { fail: 0, warn: 0 }, admin: false, at: Date.now(), pc: {} };
+  const [d0, net] = await Promise.all([I.psJson(I.ps('diag'), 150000), online()]);
   const d = d0 || {};
   const st = I.loadState();
   const checks = [];
@@ -147,9 +152,6 @@ async function diagnose(steamPath) {
   const main = dedicated[0] || gpus[0] || null;
   const hvOn = !!(d.module && d.vmms);
 
-  // 1. administrador
-  if (!admin) add({ id: 'admin', level: 'fail', title: 'O Piece Helper está sem permissão de administrador',
-    text: 'Sem isso o Windows não deixa mexer em máquinas virtuais nem instalar drivers.', fix: { kind: 'elevate', label: 'Abrir como administrador' } });
 
   // 2. edição do Windows
   const home = /Core|Home/i.test(d.editionId || '') || (/Home/i.test(d.edition || '') && !/Pro/i.test(d.edition || ''));
@@ -248,6 +250,17 @@ async function diagnose(steamPath) {
 
   // 9. as máquinas virtuais
   const vms = I.asList(d.vms).filter((v) => v && v.name);
+  // o PC travou/desligou de repente depois de atualizar os drivers de alguma VM?
+  const bootAt = Date.now() - os.uptime() * 1000;
+  const crashSince = Math.min(...vms.map((v) => (st[v.name] || {}).drvCheck).filter((c) => c && bootAt > c.at).map((c) => c.at));
+  let crashAt = 0;
+  if (Number.isFinite(crashSince)) {
+    // 41 = Kernel-Power (desligou sem ser pelo Windows: travou e foi no botão), 6008 = desligamento inesperado, 1001 = tela azul
+    const ev = await I.psJson(`$t = [datetime]::FromFileTimeUtc(${Math.round(crashSince) * 10000 + 116444736000000000}).ToLocalTime()
+$e = Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 41, 6008, 1001; StartTime = $t } -MaxEvents 5 -EA SilentlyContinue | Where-Object { $_.Id -ne 1001 -or $_.ProviderName -match 'WER|BugCheck' } | Select-Object -First 1
+@{ at = $(if ($e) { [int64](($e.TimeCreated.ToUniversalTime() - [datetime]'1970-01-01').TotalMilliseconds) } else { 0 }) } | ConvertTo-Json -Compress`, 30000).catch(() => null);
+    crashAt = (ev && ev.at) || 0;
+  }
   for (const v of vms) {
     const rv = st[v.name] || {};
     const pre = `vm:${v.name}`;
@@ -259,13 +272,28 @@ async function diagnose(steamPath) {
     }
     if (v.gpu) {
       const host = gpus.find((g) => g.path && v.gpuPath && g.path.toUpperCase() === v.gpuPath.toUpperCase()) || gpus.find((g) => g.id === rv.gpu_id) || main;
-      if (!rv.driver) {
-        add({ id: `${pre}:drv`, vm: v.name, level: 'warn', title: `${label}: não sei se os drivers da placa estão em dia`, text: 'A placa foi colocada fora do Piece Helper. Atualizar uma vez resolve e daí em diante o app acompanha sozinho.',
+      const ck = rv.drvCheck;
+      const travou = ck && bootAt > ck.at && crashAt > ck.at;
+      const esperaReiniciar = !!d.rebootPending;
+      if (travou) {
+        // os drivers novos travaram o PC (tela congelada, bipe, reinício): oferece voltar os que funcionavam
+        add({ id: `${pre}:drvcrash`, vm: v.name, level: 'fail', title: `${label}: o PC travou depois de atualizar os drivers da VM`,
+          text: rv.drvBackup
+            ? `Depois que os drivers ${esc(ck.to)} foram colocados na VM, o PC travou ou reiniciou sozinho. O Piece Helper volta a VM para os drivers que funcionavam${rv.drvBackup !== 'anterior' ? ` (${esc(rv.drvBackup)})` : ''} e não pede de novo para colocar essa versão.`
+            : `Depois que os drivers ${esc(ck.to)} foram colocados na VM, o PC travou ou reiniciou sozinho. Não há cópia dos drivers antigos dentro dessa VM (ela foi atualizada por uma versão antiga do Piece Helper). Para a VM voltar a ligar sem travar, tire a placa de vídeo dela no menu da VM e coloque de novo depois de reiniciar o PC.`,
+          fix: rv.drvBackup ? { kind: 'job', action: 'vmDriversRollback', arg: v.name, label: 'Voltar os drivers que funcionavam' } : undefined });
+      } else if (host && host.driver && rv.drvBloqueado && host.driver === rv.drvBloqueado) {
+        // essa versão do driver já travou o PC com essa VM: não pede de novo (volta a pedir quando sair outra versão)
+        add({ id: `${pre}:drv`, vm: v.name, level: 'ok', title: `${label}: ficou nos drivers ${esc(rv.driver || 'anteriores')} (os ${esc(rv.drvBloqueado)} travaram o PC)` });
+      } else if (!rv.driver) {
+        add({ id: `${pre}:drv`, vm: v.name, level: 'warn', title: `${label}: não sei se os drivers da placa estão em dia`, text: 'A placa foi colocada fora do Piece Helper. Atualizar uma vez resolve e daí em diante o app acompanha sozinho. Se o PC travar quando ligar a VM depois disso, o Piece Helper desfaz.',
           fix: { kind: 'job', action: 'vmDrivers', arg: v.name, label: 'Atualizar os drivers da VM' } });
       } else if (host && host.driver && host.driver !== rv.driver) {
-        add({ id: `${pre}:drv`, vm: v.name, level: 'fail', title: `${label}: drivers da placa desatualizados`,
-          text: `O driver do PC mudou (${rv.driver} → ${host.driver}) e a VM ficou com o antigo: é a causa mais comum de tela preta e do jogo não abrir na VM.`,
-          fix: { kind: 'job', action: 'vmDrivers', arg: v.name, label: 'Atualizar os drivers da VM' } });
+        add({ id: `${pre}:drv`, vm: v.name, level: 'warn', title: `${label}: drivers da placa desatualizados`,
+          text: esperaReiniciar
+            ? `O driver do PC mudou (${esc(rv.driver)} → ${esc(host.driver)}), mas o Windows ainda está esperando reiniciar para terminar a instalação. Reinicie o PC primeiro; depois o Piece Helper atualiza a VM.`
+            : `O driver do PC mudou (${esc(rv.driver)} → ${esc(host.driver)}) e a VM ficou com o antigo, o que pode dar tela preta ou o jogo não abrir na VM. O Piece Helper guarda os drivers atuais da VM antes de trocar: se o PC travar quando você ligar a VM, ao voltar dá para desfazer com um clique.`,
+          fix: esperaReiniciar ? undefined : { kind: 'job', action: 'vmDrivers', arg: v.name, label: 'Atualizar os drivers da VM' } });
       }
       if (v.checkpoint !== 'Disabled' || v.autockpt || v.snaps) {
         add({ id: `${pre}:ckpt`, vm: v.name, level: 'warn', title: `${label}: pontos de verificação ligados`,
@@ -273,8 +301,9 @@ async function diagnose(steamPath) {
           fix: { kind: 'job', action: 'vmCheckpoint', arg: v.name, label: 'Desligar os pontos de verificação' } });
       }
     }
-    if ((v.toolsOff && v.toolsOff.length) || d.enhanced === false) add({ id: `${pre}:tools`, vm: v.name, level: 'warn', title: `${label}: ferramentas da VM desligadas`,
-      text: 'No Hyper-V as "VM Tools" já vêm no Windows, mas parte delas fica desligada. O Piece Helper liga todas: copiar e colar, tela que se ajusta ao tamanho da janela, som, enviar arquivos, horário certo e desligamento pelo PC.',
+    const telaPresa = (v.est && v.est !== 'HvSocket') || (v.vres && v.vres < 1920);
+    if ((v.toolsOff && v.toolsOff.length) || d.enhanced === false || telaPresa) add({ id: `${pre}:tools`, vm: v.name, level: 'warn', title: telaPresa ? `${label}: janela da VM pequena (não aumenta)` : `${label}: ferramentas da VM desligadas`,
+      text: telaPresa ? 'Essa VM está sem a sessão avançada e com a tela presa numa resolução pequena (comum em VMs criadas fora do Piece Helper). O Piece Helper libera a sessão avançada (tela que se ajusta à janela, copiar e colar, som) e a tela até 1920x1080. Se a VM estiver ligada, ela reinicia uma vez.' : 'No Hyper-V as "VM Tools" já vêm no Windows, mas parte delas fica desligada. O Piece Helper liga todas: copiar e colar, tela que se ajusta ao tamanho da janela, som, enviar arquivos, horário certo e desligamento pelo PC.',
       fix: { kind: 'job', action: 'vmTools', arg: v.name, label: 'Ligar as ferramentas da VM' } });
     if (!v.net) add({ id: `${pre}:net`, vm: v.name, level: 'warn', title: `${label}: sem internet`, text: 'A VM não está ligada a nenhuma rede. O Piece Helper liga ela na rede padrão do Hyper-V.',
       fix: { kind: 'job', action: 'vmNet', arg: v.name, label: 'Ligar a internet da VM' } });
@@ -394,12 +423,10 @@ async function hostDriver(j, gpuId, opts = {}) {
   }
   j.log('Driver da placa atualizado no PC.', 'ok');
   latestCache.key = '';
-  // copia o driver novo para as VMs que usam a placa
+  // NÃO copia para as VMs agora: com o driver recém-instalado (antes de reiniciar) os arquivos ainda podem
+  // estar pela metade, e a VM ligada com eles trava o PC. Depois de reiniciar, o "Verificar e corrigir" oferece.
   const s = await I.status();
-  for (const v of s.vms.filter((x) => x.gpu)) {
-    j.log(`Atualizando os drivers dentro da VM ${v.name}…`, 'title');
-    await I.gpuUpdateRun(j, v.name);
-  }
+  if (s.vms.some((x) => x.gpu)) j.log('Reinicie o PC antes de ligar a VM. Depois do reinício, o Piece Helper oferece atualizar os drivers dentro da VM (com cópia de segurança para desfazer).', 'ok');
   j.progress = 1;
   return true;
 }
@@ -424,7 +451,7 @@ const VM_SCRIPTS = {
   net: "ipconfig /flushdns | Out-Null\nnetsh winhttp reset proxy | Out-Null\n'Cache de nomes (DNS) limpo e proxy do Windows zerado.'\n",
   vmCheckpoint: "Set-VM -Name $VMName -CheckpointType Disabled -AutomaticCheckpointsEnabled $false\n$s = @(Get-VMSnapshot -VMName $VMName -EA SilentlyContinue)\nif ($s.Count) { 'Juntando ' + $s.Count + ' ponto(s) de verificacao ao disco...'; $s | Remove-VMSnapshot; $t = 0; while (((Get-VM -Name $VMName).Status -match 'Merg|Mescl') -and $t -lt 1800) { Start-Sleep 3; $t += 3 } }\n'Pontos de verificacao desligados.'\n",
   vmNet: "$sw = Get-VMSwitch -Name 'Default Switch' -EA SilentlyContinue\nif (-not $sw) { $sw = Get-VMSwitch | Select-Object -First 1 }\nif (-not $sw) { throw 'Nao achei a rede padrao do Hyper-V (Default Switch). Reinicie o PC e tente de novo.' }\n$na = @(Get-VMNetworkAdapter -VMName $VMName)\nif (-not $na.Count) { Add-VMNetworkAdapter -VMName $VMName -SwitchName $sw.Name } else { Connect-VMNetworkAdapter -VMName $VMName -Name $na[0].Name -SwitchName $sw.Name }\n'Internet da VM ligada na rede ' + $sw.Name + '.'\n",
-  vmTools: "Get-VMIntegrationService -VMName $VMName | Where-Object { -not $_.Enabled } | ForEach-Object { Enable-VMIntegrationService -VMName $VMName -Name $_.Name; 'Ligado: ' + $_.Name }\nSet-VMHost -EnableEnhancedSessionMode $true\n'Ferramentas da VM ligadas. Copiar e colar e a tela ajustavel funcionam na proxima vez que abrir a janela da VM.'\n",
+  vmTools: "$script:SosPrecisaDesligar = $false\nEnable-SosVMTools $VMName\nif ($script:SosPrecisaDesligar) {\n  $was = Stop-SosVM $VMName\n  Set-VMVideo -VMName $VMName -ResolutionType Maximum -HorizontalResolution 1920 -VerticalResolution 1080\n  'Tela da VM liberada ate 1920x1080.'\n  if ($was) { Start-VM -Name $VMName; 'VM ligada de novo.' }\n}\n'Ferramentas da VM ligadas. Copiar e colar e a tela que se ajusta a janela funcionam na proxima vez que abrir a janela da VM.'\n",
   vmFolder: "$root = $Letter + ':\\Piece Helper\\VMs'\nNew-Item -ItemType Directory -Force -Path ($root + '\\Discos') | Out-Null\nSet-VMHost -VirtualMachinePath $root -VirtualHardDiskPath ($root + '\\Discos')\n'As VMs novas vao ficar em ' + $root\n",
 };
 
@@ -442,9 +469,11 @@ async function vmRepair(j, name, steamPath) {
   if (!r.ok) return false;
   const st2 = I.loadState();
   st2[name] = { ...(st2[name] || {}) };
-  if (g) Object.assign(st2[name], { gpu_id: g.id, gpu_name: g.name, driver: g.driver, guest_build: (r.result || {}).guest, date: new Date().toISOString(),
+  if (g) Object.assign(st2[name], { gpu_id: g.id, gpu_name: g.name, driver: g.driver, guest_build: (r.result || {}).guest, date: new Date().toISOString(), drvCheck: { from: '', to: g.driver, at: Date.now(), startedAt: 0 },
     prev: st2[name].prev || { checkpoint: 'Production', autockpt: false, stopAction: 'ShutDown' } });
+  if (g) delete st2[name].drvBloqueado;
   I.saveState(st2);
+  if (g) I.drvWatch();
   j.log('VM consertada.', 'ok');
   return true;
 }
@@ -487,6 +516,7 @@ async function runFix(j, action, arg, steamPath) {
     case 'driver': return hostDriver(j, arg);
     case 'driverWu': return (await I.runScript(j, I.ps('driver_wu'), {})).ok;
     case 'vmDrivers': j.log(`Atualizando os drivers da placa na VM ${arg}`, 'title'); return I.gpuUpdateRun(j, arg);
+    case 'vmDriversRollback': return I.gpuRollbackRun(j, arg);
     case 'vmCheckpoint': case 'vmNet': case 'vmTools': return (await I.runScript(j, VM_SCRIPTS[action], { VMName: arg })).ok;
     case 'vmRepair': return vmRepair(j, arg, steamPath);
     case 'vmGame': return vmGame(j, arg, steamPath);
@@ -495,7 +525,7 @@ async function runFix(j, action, arg, steamPath) {
   }
 }
 const FIX_TITLES = { bios: 'Entrar na BIOS', reboot: 'Reiniciar o PC', hyperv: 'Ligar o Hyper-V', hvlaunch: 'Religar o Hyper-V', vmms: 'Ligar o serviço de VMs', net: 'Consertar a conexão',
-  vmFolder: 'Mudar onde as VMs ficam', cleanup: 'Liberar espaço', driver: 'Driver da placa de vídeo', driverWu: 'Driver pelo Windows Update', vmDrivers: 'Drivers da VM',
+  vmFolder: 'Mudar onde as VMs ficam', cleanup: 'Liberar espaço', driver: 'Driver da placa de vídeo', driverWu: 'Driver pelo Windows Update', vmDrivers: 'Drivers da VM', vmDriversRollback: 'Voltar os drivers da VM',
   vmCheckpoint: 'Pontos de verificação da VM', vmNet: 'Internet da VM', vmTools: 'Ferramentas da VM', vmRepair: 'Consertar a VM', vmGame: 'Atualizar o GC da VM', vmRam: 'Memória da VM' };
 
 function fix(action, arg, steamPath) {
@@ -503,7 +533,7 @@ function fix(action, arg, steamPath) {
 }
 
 // "Resolver tudo": tudo o que não precisa reiniciar primeiro; o que reinicia fica por último (e o app volta sozinho)
-const ORDER = ['vmms', 'net', 'cleanup', 'vmFolder', 'driver', 'driverWu', 'vmRepair', 'vmDrivers', 'vmCheckpoint', 'vmNet', 'vmTools', 'vmRam', 'vmGame', 'hvlaunch', 'hyperv', 'reboot', 'bios'];
+const ORDER = ['vmms', 'net', 'cleanup', 'vmFolder', 'driver', 'driverWu', 'vmDriversRollback', 'vmRepair', 'vmDrivers', 'vmCheckpoint', 'vmNet', 'vmTools', 'vmRam', 'vmGame', 'hvlaunch', 'hyperv', 'reboot', 'bios'];
 function fixAll(items, steamPath) {
   const list = (items || []).filter((x) => x && x.action && ORDER.includes(x.action))
     .sort((a, b) => ORDER.indexOf(a.action) - ORDER.indexOf(b.action));

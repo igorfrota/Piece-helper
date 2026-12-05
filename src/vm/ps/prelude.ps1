@@ -44,6 +44,17 @@ function Enable-SosVMTools([string]$vmName) {
         try { Enable-VMIntegrationService -VMName $vmName -Name $_.Name -EA Stop; Write-Host ('Ligado na VM: ' + $_.Name) } catch {}
     }
     try { if (-not (Get-VMHost).EnableEnhancedSessionMode) { Set-VMHost -EnableEnhancedSessionMode $true; Write-Host 'Sessao avancada ligada (copiar/colar e tela ajustavel na janela da VM).' } } catch {}
+    # VMs criadas fora do Piece Helper as vezes vem sem a sessao avancada (janela pequena que nao aumenta)
+    try { $vm = Get-VM -Name $vmName -EA Stop; if ([string]$vm.EnhancedSessionTransportType -ne 'HvSocket') { Set-VM -Name $vmName -EnhancedSessionTransportType HvSocket -EA Stop; Write-Host 'Sessao avancada liberada para esta VM.' } } catch {}
+    # tela da janela simples ate 1920x1080 (antes podia ficar presa em 1024x768); so da para mudar com a VM desligada
+    try {
+        $vm = Get-VM -Name $vmName -EA Stop
+        $vv = Get-VMVideo -VMName $vmName -EA Stop
+        if ($vv.HorizontalResolution -lt 1920) {
+            if ($vm.State -eq 'Off') { Set-VMVideo -VMName $vmName -ResolutionType Maximum -HorizontalResolution 1920 -VerticalResolution 1080 -EA Stop; Write-Host 'Tela da VM liberada ate 1920x1080.' }
+            else { Write-Host 'A VM precisa desligar uma vez para liberar a tela ate 1920x1080.'; $script:SosPrecisaDesligar = $true }
+        }
+    } catch {}
 }
 
 function Stop-SosVM([string]$n) {
@@ -87,11 +98,27 @@ function Add-SosGpuAdapter([string]$vmName, [string]$gpuId) {
 }
 
 # copia os drivers da placa para um Windows ja aberto numa letra (ex.: 'W:')
-function Copy-SosGpuDriversTo([string]$letter, [string]$gpuId) {
+function Copy-SosGpuDriversTo([string]$letter, [string]$gpuId, [string]$backup = '0', [string]$oldVer = '') {
     $dev = Get-PnpDevice -InstanceId $gpuId
     Write-Host ('Placa: ' + $dev.FriendlyName)
     $script:GuestBuild = (Get-Item ($letter + '\Windows\System32\ntoskrnl.exe')).VersionInfo.FileBuildPart
     $store = $letter + '\Windows\System32\HostDriverStore\FileRepository'
+    # Guarda os drivers que estao na VM antes de trocar (para desfazer se o driver novo travar o PC)
+    # e tira os pacotes antigos: misturar duas versoes do driver na VM pode travar o PC ao ligar a VM.
+    $bk = $letter + '\ProgramData\PieceHelper\drivers-backup'
+    $script:SosBackup = $false
+    $script:SosNovos = New-Object System.Collections.ArrayList
+    if ($backup -eq '1') {
+        if (Test-Path $bk) { Remove-Item $bk -Recurse -Force -EA SilentlyContinue }
+        New-Item -ItemType Directory -Force -Path ($bk + '\files') | Out-Null
+        $tinha = Test-Path $store
+        if ($tinha) { Move-Item -Path $store -Destination ($bk + '\FileRepository') -EA Stop }
+        @{ version = $oldVer; hadStore = $tinha; at = (Get-Date).ToString('s') } | ConvertTo-Json | Set-Content -Path ($bk + '\info.json') -Encoding UTF8
+        $script:SosBackup = $true
+        Write-Host 'Copia de seguranca dos drivers atuais da VM guardada (da para desfazer).'
+    } elseif (Test-Path $store) {
+        Remove-Item $store -Recurse -Force -EA SilentlyContinue
+    }
     New-Item -ItemType Directory -Force -Path $store | Out-Null
     $copied = @{}
     function Copy-Pkg([string]$path) {
@@ -157,12 +184,20 @@ function Copy-SosGpuDriversTo([string]$letter, [string]$gpuId) {
         try {
             $dir = Split-Path $dest -Parent
             if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+            if ($script:SosBackup) {
+                $rel = $f.Substring(3)
+                if (Test-Path $dest) {
+                    $bd = Join-Path ($bk + '\files') $rel
+                    try { New-Item -ItemType Directory -Force -Path (Split-Path $bd -Parent) | Out-Null; Copy-Item -Path $dest -Destination $bd -Force -EA Stop } catch {}
+                } else { [void]$script:SosNovos.Add($rel) }
+            }
             Copy-Item -Path $f -Destination $dest -Force -EA Stop
             $n++
         } catch { $skip++ }
     }
     if ($skip) { Write-Host ('  ' + $skip + ' arquivo(s) avulso(s) do driver nao puderam ser copiados (ja existem protegidos na VM); seguindo.') }
     Write-Host ('Arquivos copiados: ' + $copied.Count + ' pacote(s) do driver e ' + $n + ' arquivo(s) avulsos.')
+    if ($script:SosBackup) { @($script:SosNovos) | ConvertTo-Json | Set-Content -Path ($bk + '\novos.json') -Encoding UTF8 }
 }
 
 # abre o disco da VM (desligada) e devolve a letra do Windows dela (ex.: 'W:'); feche com Close-SosVhd
@@ -196,9 +231,9 @@ function Close-SosVhd {
     $script:SosVhd = $null
 }
 
-function Copy-SosGpuDrivers([string]$vmName, [string]$gpuId) {
+function Copy-SosGpuDrivers([string]$vmName, [string]$gpuId, [string]$backup = '0', [string]$oldVer = '') {
     $letter = Open-SosVhd $vmName
-    try { Copy-SosGpuDriversTo $letter $gpuId }
+    try { Copy-SosGpuDriversTo $letter $gpuId $backup $oldVer }
     finally { Close-SosVhd }
 }
 
