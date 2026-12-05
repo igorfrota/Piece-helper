@@ -9,6 +9,7 @@ const VM = require('./vm/vm');
 const Doctor = require('./vm/doctor');
 const Discord = require('./core/discord');
 const Updater = require('./core/updater');
+const Admin = require('./core/admin');
 
 app.setAppUserModelId('guild.piece.helper');
 if (!app.requestSingleInstanceLock()) {
@@ -43,6 +44,7 @@ const DEFAULT_SETTINGS = {
   closeToTray: true,
   startMinimized: false,
   startWithWindows: true,
+  alwaysAdmin: true,
   discordPresence: true,
   autoUpdate: true,
   enabled: { steam: true, riot: false, ubisoft: false, battlenet: false },
@@ -96,9 +98,32 @@ async function guarded(fn) {
 }
 
 // "Iniciar com o Windows": registra/remove o Piece Helper na inicialização (abre escondido na bandeja)
-function applyStartup() {
+// Com "Sempre abrir como administrador", quem inicia com o Windows é a tarefa agendada (abre como administrador
+// sem perguntar); a entrada normal de inicialização fica desligada para não abrir duas vezes.
+async function applyStartup() {
   if (process.platform !== 'win32' || !app.isPackaged) return;
-  try { app.setLoginItemSettings({ openAtLogin: !!settings().startWithWindows, path: process.execPath, args: ['--hidden'] }); } catch { /* */ }
+  const s = settings();
+  let porTarefa = false;
+  if (Admin.isAdmin()) porTarefa = (await Admin.sync({ exe: process.execPath, always: s.alwaysAdmin !== false, startWithWindows: !!s.startWithWindows })) && s.alwaysAdmin !== false;
+  else if (s.alwaysAdmin !== false && s.adminTasks) return; // as tarefas já cuidam disso
+  if (Admin.isAdmin()) saveSettings({ adminTasks: porTarefa });
+  try { app.setLoginItemSettings({ openAtLogin: !!s.startWithWindows && !porTarefa, path: process.execPath, args: ['--hidden'] }); } catch { /* */ }
+}
+
+// Abriu sem administrador e a opção está ligada: abre a cópia como administrador e fecha esta.
+// true = outra cópia (como administrador) está abrindo
+async function hopToAdmin() {
+  if (process.platform !== 'win32') return false;
+  const adm = await Admin.check();
+  if (adm || !app.isPackaged || settings().alwaysAdmin === false) return false;
+  const args = process.argv.slice(1);
+  const auto = args.includes('--hidden'); // aberto pelo Windows ao ligar: nunca mostra a pergunta do UAC
+  app.releaseSingleInstanceLock(); // a cópia nova precisa conseguir abrir
+  if (await Admin.runTask()) return true;
+  if (!auto && await Admin.runAs(process.execPath, args)) return true;
+  // não deu (a pessoa recusou): segue sem administrador, como antes
+  if (!app.requestSingleInstanceLock()) return true;
+  return false;
 }
 
 function getPlatform(pid) {
@@ -283,7 +308,7 @@ handle('meta:set', (pid, id, patch) => {
 handle('settings:get', () => settings());
 handle('settings:set', (patch) => {
   const s = saveSettings(patch);
-  if ('startWithWindows' in patch) applyStartup();
+  if ('startWithWindows' in patch || 'alwaysAdmin' in patch) applyStartup();
   if ('discordPresence' in patch) Discord.setEnabled(!!patch.discordPresence);
   rebuildTray();
   return s;
@@ -347,10 +372,13 @@ handle('job:cancel', (id) => VM.cancelJob(id));
 handle('app:elevate', async () => {
   const args = app.isPackaged ? process.argv.slice(1) : [app.getAppPath(), ...process.argv.slice(2)];
   const list = args.filter((a) => a !== '--hidden').map((a) => "'" + a.replace(/'/g, "''") + "'").join(',');
-  const cmd = `Start-Process -FilePath '${process.execPath.replace(/'/g, "''")}'${list ? ' -ArgumentList ' + list : ''} -Verb RunAs`;
-  const r = await U.run('powershell.exe', ['-NoProfile', '-Command', cmd]);
-  if (r.code !== 0) throw new Error('O Windows não deu permissão de administrador.');
+  // já tem a tarefa "abrir como administrador": abre sem perguntar
   app.releaseSingleInstanceLock();
+  if (!(app.isPackaged && await Admin.runTask())) {
+    const cmd = `Start-Process -FilePath '${process.execPath.replace(/'/g, "''")}'${list ? ' -ArgumentList ' + list : ''} -Verb RunAs`;
+    const r = await U.run('powershell.exe', ['-NoProfile', '-Command', cmd]);
+    if (r.code !== 0) { app.requestSingleInstanceLock(); throw new Error('O Windows não deu permissão de administrador.'); }
+  }
   quitting = true;
   setTimeout(() => app.quit(), 200);
   return true;
@@ -393,10 +421,15 @@ ipcMain.on('win:close', () => win?.close());
 // ---------- Ciclo de vida ----------
 app.on('second-instance', (_e, argv) => { showWindow(); if ((argv || []).includes('--continuar')) { Doctor.clearContinue(); win?.webContents.send('app:continue', {}); } });
 app.on('before-quit', () => { quitting = true; Discord.stop(); });
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  if (await hopToAdmin()) {
+    // a versão abriu bem (só passou a vez para a cópia como administrador): tira a marca de "abrindo"
+    try { if (global.__pieceBoot) global.__pieceBoot.ok(); } catch { /* */ }
+    quitting = true; app.quit(); return;
+  }
   // 1.1: passa a iniciar com o Windows por padrão (uma vez; quem desligar depois continua desligado)
   if (!settings().startupDefault11) saveSettings({ startWithWindows: true, startupDefault11: true });
-  applyStartup();
+  applyStartup().catch(() => {});
   Discord.setEnabled(settings().discordPresence !== false);
   createWindow();
   // procura versão nova 10 s depois de abrir e a cada 6 horas

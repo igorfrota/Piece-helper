@@ -74,6 +74,9 @@ async function waitClosed(exes, timeoutMs = 10000) {
 
 function launch(exe, args = [], cwd) {
   if (!fs.existsSync(exe)) throw new Error(`Executável não encontrado: ${exe}`);
+  // com o Piece Helper como administrador, Steam e os outros abrem como usuário comum
+  const A = require('./admin');
+  if (IS_WIN && A.isAdmin()) { A.launchUser(exe, args, cwd || path.dirname(exe)); return; }
   const child = spawn(exe, args, { cwd: cwd || path.dirname(exe), detached: true, stdio: 'ignore', windowsHide: false });
   child.on('error', () => { /* erro de execução é tratado pelo status */ });
   child.unref();
