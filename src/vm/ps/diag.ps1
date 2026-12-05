@@ -78,7 +78,9 @@ if ($o.module -and $svc -and $svc.Status -eq 'Running') {
             snaps = @(Get-VMSnapshot -VMName $_.Name -EA SilentlyContinue).Count;
             vhd = $(if ($hd) { $hd.Path } else { $null }); vhdSize = $vhdSize; vhdFile = $vhdFile;
             net = [bool](Get-VMNetworkAdapter -VMName $_.Name | Where-Object { $_.SwitchName } | Select-Object -First 1);
-            toolsOff = @(Get-VMIntegrationService -VMName $_.Name -EA SilentlyContinue | Where-Object { -not $_.Enabled } | ForEach-Object { $_.Name }) }
+            toolsOff = @(Get-VMIntegrationService -VMName $_.Name -EA SilentlyContinue | Where-Object { -not $_.Enabled } | ForEach-Object { $_.Name });
+            est = [string]$_.EnhancedSessionTransportType;
+            vres = $(try { [int](Get-VMVideo -VMName $_.Name -EA Stop).HorizontalResolution } catch { 0 }) }
     })
     $o.switches = @(Get-VMSwitch -EA SilentlyContinue | ForEach-Object { $_.Name })
     try { $o.enhanced = [bool](Get-VMHost).EnableEnhancedSessionMode } catch { $o.enhanced = $true }

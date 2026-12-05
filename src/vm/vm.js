@@ -17,7 +17,7 @@ let HELPER_DIR = null; // pasta do Piece Helper instalado (para copiar para dent
 const ps = (name) => fs.readFileSync(path.join(__dirname, 'ps', name + '.ps1'), 'utf8');
 const dirs = () => ({ state: path.join(DATA, 'vm_gpu.json'), tmp: path.join(DATA, 'tmp'), tools: path.join(DATA, 'tools'), iso: path.join(DATA, 'iso'), logs: path.join(DATA, 'logs') });
 
-function init(dataDir, helperDir) { DATA = dataDir; HELPER_DIR = helperDir && fs.existsSync(path.join(helperDir, 'PieceHelper.exe')) ? helperDir : null; }
+function init(dataDir, helperDir) { DATA = dataDir; HELPER_DIR = helperDir && fs.existsSync(path.join(helperDir, 'PieceHelper.exe')) ? helperDir : null; setTimeout(drvWatch, 20000); }
 const helperAvailable = () => !!HELPER_DIR;
 
 // ---------------------------------------------------------------- utilidades
@@ -177,9 +177,19 @@ async function status() {
     return { ...v, gpu_id: g ? g.id : null, gpu_name: g ? g.name : null, drivers, driver_copied: rec.driver || null,
       guest_build: rec.guest_build || null, tune_backup: !!(st._tune || {})[v.name] };
   });
-  return { admin, hyperv: hv, edition: d.edition, build: d.build, threads: d.threads, ram: d.ram, vtx: d.vtx, hypervisor: d.hypervisor,
+  const out = { admin, hyperv: hv, edition: d.edition, build: d.build, threads: d.threads, ram: d.ram, vtx: d.vtx, hypervisor: d.hypervisor,
     vmerror: d.vmerror || (!admin && hv === 'on' && !vms.length ? 'admin' : null), vms, gpus, default_gpu: best ? best.id : null,
     recommend: recommend(d.threads, d.ram), modo: loadState()._modoVM || null, modoPref: modoPref() };
+  if (admin && d.module) { try { writeJSON(path.join(DATA, 'vm_status_cache.json'), out); } catch { /* */ } }
+  return out;
+}
+// a última leitura (para a tela abrir na hora; a leitura nova chega logo depois)
+function statusCached() {
+  const c = readJSON(path.join(DATA, 'vm_status_cache.json'), null);
+  if (!c) return null;
+  const st = loadState();
+  c.modo = st._modoVM || null;
+  return c;
 }
 
 function checkVersions(job, hostBuild, guestBuild) {
@@ -204,8 +214,10 @@ async function gpuSetupRun(j, name, gpuId) {
     const { ok, result } = await runScript(j, ps('gpu_setup'), { VMName: name, GpuId: gpuId });
     if (!ok) return false;
     const st = loadState();
-    st[name] = { ...(st[name] || {}), gpu_id: gpuId, gpu_name: g.name, driver: g.driver, guest_build: (result || {}).guest, prev, date: new Date().toISOString() };
+    st[name] = { ...(st[name] || {}), gpu_id: gpuId, gpu_name: g.name, driver: g.driver, guest_build: (result || {}).guest, prev, date: new Date().toISOString(), drvCheck: { from: '', to: g.driver, at: Date.now(), startedAt: 0 }, };
+    delete st[name].drvBloqueado; delete st[name].drvBackup;
     saveState(st);
+    drvWatch();
     checkVersions(j, s.build, (result || {}).guest);
     j.log('Pronto! Ligue a VM e confira em Gerenciador de Dispositivos > Adaptadores de vídeo (dentro dela).', 'ok');
     j.log('Quando o driver da placa mudar no seu PC, o Piece Helper avisa e atualiza a VM com um clique.');
@@ -220,19 +232,74 @@ async function gpuUpdateRun(j, name) {
     if (!v || !v.gpu) { j.log('Essa VM não está com a placa de vídeo.', 'err'); return false; }
     const g = s.gpus.find((x) => x.id === v.gpu_id);
     if (!g) { j.log('Não consegui descobrir qual placa está na VM. Tire a placa e coloque de novo.', 'err'); return false; }
+    const r0 = loadState()[name] || {};
+    // só guarda cópia de segurança quando os drivers que estão na VM já foram testados (VM ligou sem travar);
+    // se a última atualização ainda não foi testada, a cópia boa continua sendo a de antes dela
+    const backup = !r0.drvCheck;
     j.log(`Copiando os drivers atuais da ${g.name} (versão ${g.driver || '?'}) para a VM '${name}'.`, 'title');
-    const { ok, result } = await runScript(j, ps('gpu_update'), { VMName: name, GpuId: g.id });
+    const { ok, result } = await runScript(j, ps('gpu_update'), { VMName: name, GpuId: g.id, Backup: backup ? '1' : '0', OldVersion: r0.driver || '' });
     if (!ok) return false;
     const st = loadState();
     const rec = st[name] || { prev: { checkpoint: 'Standard', autockpt: true, stopAction: 'Save' } };
+    const from = r0.drvCheck ? r0.drvCheck.from : (r0.driver || '');
+    if (backup) { if ((result || {}).backup) rec.drvBackup = r0.driver || 'anterior'; else delete rec.drvBackup; }
     Object.assign(rec, { gpu_id: g.id, gpu_name: g.name, driver: g.driver, guest_build: (result || {}).guest, date: new Date().toISOString() });
+    // fica "em teste" até a VM passar uns minutos ligada sem travar o PC
+    rec.drvCheck = { from, to: g.driver, at: Date.now(), startedAt: 0 };
+    delete rec.drvBloqueado;
     st[name] = rec;
     saveState(st);
+    drvWatch();
     checkVersions(j, s.build, rec.guest_build);
-    j.log('Drivers da VM atualizados.', 'ok');
+    j.log('Drivers da VM atualizados. Ligue a VM para testar: se o PC travar ou reiniciar, ao voltar o Piece Helper oferece voltar os drivers que funcionavam.', 'ok');
     return true;
   }
 }
+
+// volta os drivers que estavam na VM antes da última atualização (quando o driver novo travou o PC)
+async function gpuRollbackRun(j, name) {
+  const r0 = loadState()[name] || {};
+  j.log(`Voltando os drivers da placa que funcionavam na VM '${name}'${r0.drvBackup && r0.drvBackup !== 'anterior' ? ` (versão ${r0.drvBackup})` : ''}.`, 'title');
+  const { ok, result } = await runScript(j, ps('gpu_rollback'), { VMName: name });
+  if (!ok || !(result || {}).ok) return false;
+  const st = loadState();
+  const rec = st[name] || {};
+  if (rec.drvCheck && rec.drvCheck.to) rec.drvBloqueado = rec.drvCheck.to;
+  rec.driver = r0.drvBackup && r0.drvBackup !== 'anterior' ? r0.drvBackup : (rec.drvCheck && rec.drvCheck.from) || '';
+  delete rec.drvCheck; delete rec.drvBackup;
+  st[name] = rec;
+  saveState(st);
+  j.log('Pronto: a VM voltou para os drivers que funcionavam. O Piece Helper não pede de novo para colocar essa versão do driver na VM.', 'ok');
+  return true;
+}
+
+// Acompanha a VM depois de atualizar os drivers: se ela fica uns minutos ligada sem travar o PC, os drivers
+// novos estão aprovados. Se o PC travar e reiniciar no meio, o "Verificar e corrigir" percebe e oferece desfazer.
+const DRV_OK_SECS = 180;
+let drvTimer = null;
+async function drvWatchTick() {
+  try {
+    const st = loadState();
+    const pend = Object.keys(st).filter((k) => st[k] && st[k].drvCheck);
+    if (!pend.length) { clearInterval(drvTimer); drvTimer = null; return; }
+    if (!(await isAdmin())) return;
+    const d = asList(await psJson("@(Get-VM -EA SilentlyContinue | ForEach-Object { @{ n = $_.Name; s = [string]$_.State; up = [int]$_.Uptime.TotalSeconds } }) | ConvertTo-Json -Compress", 30000));
+    const st2 = loadState();
+    let mudou = false;
+    for (const name of pend) {
+      const rec = st2[name]; const c = rec && rec.drvCheck;
+      if (!c) continue;
+      if (Date.now() - c.at > 14 * 864e5) { delete rec.drvCheck; mudou = true; continue; } // nunca ligou em 2 semanas: para de acompanhar
+      const v = d.find((x) => x && x.n === name);
+      if (!v || v.s !== 'Running') continue;
+      const ini = Date.now() - (v.up || 0) * 1000;
+      if (!c.startedAt || ini > c.startedAt + 5000) { c.startedAt = Math.max(ini, c.at); mudou = true; }
+      if ((v.up || 0) >= DRV_OK_SECS) { delete rec.drvCheck; mudou = true; }
+    }
+    if (mudou) saveState(st2);
+  } catch { /* */ }
+}
+function drvWatch() { if (!IS_WIN || drvTimer) return; drvTimer = setInterval(drvWatchTick, 15000); drvWatchTick(); }
 
 function gpuRemove(name) {
   return startJob(`Tirar a placa da VM ${name}`, async (j) => {
@@ -241,7 +308,7 @@ function gpuRemove(name) {
     const { ok } = await runScript(j, ps('gpu_remove'), { VMName: name, PrevCheckpoint: prev.checkpoint || '', PrevAuto: String(!!prev.autockpt), PrevStop: prev.stopAction || 'Save' });
     if (ok) {
       const st = loadState();
-      if (st[name]) { for (const k of ['gpu_id', 'gpu_name', 'driver', 'guest_build', 'prev', 'date']) delete st[name][k]; if (!Object.keys(st[name]).length) delete st[name]; }
+      if (st[name]) { for (const k of ['gpu_id', 'gpu_name', 'driver', 'guest_build', 'prev', 'date', 'drvCheck', 'drvBackup', 'drvBloqueado']) delete st[name][k]; if (!Object.keys(st[name]).length) delete st[name]; }
       saveState(st);
       j.log('Pronto. A VM voltou a funcionar sem a placa de vídeo. Os arquivos de driver copiados ficam inertes dentro dela.', 'ok');
     }
@@ -285,6 +352,7 @@ function power(name, on) {
   return startJob(`${on ? 'Ligar' : 'Desligar'} a VM ${name}`, async (j) => {
     j.extra = { vm: name };
     const { ok } = await runScript(j, on ? START_VM : '[void](Stop-SosVM $VMName)\n', { VMName: name });
+    if (ok && on) { const st = loadState(); if (st[name] && st[name].drvCheck) { st[name].drvCheck.startedAt = Date.now(); saveState(st); drvWatch(); } }
     if (ok && on && modoPref().auto) { try { await modoOn(); j.log('Modo VM ligado: o PC fica mais folgado enquanto você joga.'); } catch { /* */ } }
     if (ok && !on) {
       try {
@@ -403,8 +471,39 @@ function installHelper(name) {
   });
 }
 
-function openWindow(name, edit) {
-  spawn('vmconnect.exe', ['localhost', name, ...(edit ? ['/edit'] : [])], { detached: true, stdio: 'ignore' }).unref();
+// estado das VMs, rápido (para a tela acompanhar em tempo real) + se a sessão avançada está disponível
+// (EnhancedSessionModeState: 2 = disponível, 3 = desligada, 6 = ligada mas indisponível agora)
+let liveBusy = null;
+function live() {
+  if (!IS_WIN) return Promise.resolve([]);
+  if (liveBusy) return liveBusy;
+  liveBusy = psJson(`$e = @{}
+try { Get-CimInstance -Namespace root\\virtualization\\v2 -ClassName Msvm_ComputerSystem -EA Stop | ForEach-Object { $e[$_.ElementName] = [int]$_.EnhancedSessionModeState } } catch {}
+@{ vms = @(Get-VM -EA SilentlyContinue | ForEach-Object { @{ name = $_.Name; state = [string]$_.State; ess = $(if ($e.ContainsKey($_.Name)) { $e[$_.Name] } else { 0 }) } }) } | ConvertTo-Json -Compress -Depth 4`, 20000)
+    .then((d) => asList(d && d.vms)).finally(() => { liveBusy = null; });
+  return liveBusy;
+}
+
+// Abre a janela da VM. Se ela já estiver aberta, só traz para a frente (abrir uma segunda janela para a mesma VM
+// faz o Windows perguntar se quer derrubar "o outro usuário"). Para escolher a resolução: fecha a janela aberta
+// (a VM continua ligada), esquece o tamanho salvo e abre a janelinha de escolher o tamanho.
+async function openWindow(name, edit) {
+  let abrir = true;
+  if (IS_WIN) {
+    const r = await psJson(`${ps('prelude')}
+$VMName = ${q(name)}
+if (${edit ? '$true' : '$false'}) { Reset-SosVmConnect $VMName; @{ abrir = $true } | ConvertTo-Json -Compress; return }
+$p = Get-SosVmConnect $VMName
+if ($p.Count) {
+  try { Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int c); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);' } catch {}
+  $h = (Get-Process -Id $p[0].ProcessId -EA SilentlyContinue).MainWindowHandle
+  if ($h -and $h -ne 0) { [void][W.U]::ShowWindow($h, 9); [void][W.U]::SetForegroundWindow($h) } else { [void](New-Object -ComObject WScript.Shell).AppActivate([int]$p[0].ProcessId) }
+  @{ abrir = $false } | ConvertTo-Json -Compress
+} else { @{ abrir = $true } | ConvertTo-Json -Compress }`, 30000).catch(() => null);
+    if (r && r.abrir === false) abrir = false;
+  }
+  if (abrir) spawn('vmconnect.exe', ['localhost', name, ...(edit ? ['/edit'] : [])], { detached: true, stdio: 'ignore' }).unref();
+  return true;
 }
 function openManager() { spawn('cmd.exe', ['/c', 'start', '', 'virtmgmt.msc'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); }
 
@@ -780,7 +879,7 @@ function isoInfo(steamPath) {
 }
 
 module.exports = {
-  _int: { startJob, runScript, psJson, ps, dirs, download, loadState, saveState, GB, asList, steamGames, status, findVm, gpuUpdateRun, gpuSetupRun,
+  _int: { startJob, runScript, psJson, ps, dirs, download, loadState, saveState, GB, asList, steamGames, status, findVm, gpuUpdateRun, gpuRollbackRun, drvWatch, gpuSetupRun,
     createRun, resolveGames, gameBuild, isAdmin, IS_WIN, recommend, vdfValues, jobs, helperDir: () => HELPER_DIR, dataDir: () => DATA },
-  init, isAdmin, installHelper, helperAvailable, status, gpuSetup, gpuUpdate, gpuRemove, tune, tuneUndo, power, memInfo, memPrepare, memRestore, modoOn, modoOff, modoPref, setModoPref, modoInit, hypervEnable, openWindow, openManager,
+  init, isAdmin, live, statusCached, installHelper, helperAvailable, status, gpuSetup, gpuUpdate, gpuRemove, tune, tuneUndo, power, memInfo, memPrepare, memRestore, modoOn, modoOff, modoPref, setModoPref, modoInit, hypervEnable, openWindow, openManager,
   create, precheck, isoInfo, drives, pollJob, cancelJob, _test: { unattendXml, validate, computerName, msLanguage, vdfValues, recommend } };
