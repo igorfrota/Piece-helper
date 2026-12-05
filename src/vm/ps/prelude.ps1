@@ -98,6 +98,25 @@ function Add-SosGpuAdapter([string]$vmName, [string]$gpuId) {
 }
 
 # copia os drivers da placa para um Windows ja aberto numa letra (ex.: 'W:')
+# janelas da VM (vmconnect) abertas para esta VM
+function Get-SosVmConnect([string]$vmName) {
+    $id = ''; try { $id = [string](Get-VM -Name $vmName -EA Stop).Id } catch {}
+    $nm = '(\s|")' + [regex]::Escape($vmName) + '("|\s|$)'
+    @(Get-CimInstance Win32_Process -Filter "Name='vmconnect.exe'" -EA SilentlyContinue | Where-Object { $_.CommandLine -and ($_.CommandLine -match $nm -or ($id -and $_.CommandLine -match $id)) })
+}
+# fecha a janela da VM (a VM continua ligada) e esquece o tamanho de tela salvo nela,
+# para a proxima abertura perguntar o tamanho de novo (ou usar a tela cheia)
+function Reset-SosVmConnect([string]$vmName) {
+    foreach ($p in (Get-SosVmConnect $vmName)) { Stop-Process -Id $p.ProcessId -Force -EA SilentlyContinue }
+    try {
+        $id = [string](Get-VM -Name $vmName -EA Stop).Id
+        $dir = $env:APPDATA + '\Microsoft\Windows\Hyper-V\Client\1.0'
+        $f = @(Get-ChildItem $dir -Filter ('*' + $id + '*') -EA SilentlyContinue)
+        $f | Remove-Item -Force -EA SilentlyContinue
+        if ($f.Count) { Write-Host 'Tamanho de tela salvo da janela da VM apagado: na proxima vez ela pergunta o tamanho.' }
+    } catch {}
+}
+
 function Copy-SosGpuDriversTo([string]$letter, [string]$gpuId, [string]$backup = '0', [string]$oldVer = '') {
     $dev = Get-PnpDevice -InstanceId $gpuId
     Write-Host ('Placa: ' + $dev.FriendlyName)

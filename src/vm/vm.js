@@ -461,8 +461,26 @@ function installHelper(name) {
   });
 }
 
-function openWindow(name, edit) {
-  spawn('vmconnect.exe', ['localhost', name, ...(edit ? ['/edit'] : [])], { detached: true, stdio: 'ignore' }).unref();
+// Abre a janela da VM. Se ela já estiver aberta, só traz para a frente (abrir uma segunda janela para a mesma VM
+// faz o Windows perguntar se quer derrubar "o outro usuário"). Para escolher a resolução: fecha a janela aberta
+// (a VM continua ligada), esquece o tamanho salvo e abre a janelinha de escolher o tamanho.
+async function openWindow(name, edit) {
+  let abrir = true;
+  if (IS_WIN) {
+    const r = await psJson(`${ps('prelude')}
+$VMName = ${q(name)}
+if (${edit ? '$true' : '$false'}) { Reset-SosVmConnect $VMName; @{ abrir = $true } | ConvertTo-Json -Compress; return }
+$p = Get-SosVmConnect $VMName
+if ($p.Count) {
+  try { Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int c); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);' } catch {}
+  $h = (Get-Process -Id $p[0].ProcessId -EA SilentlyContinue).MainWindowHandle
+  if ($h -and $h -ne 0) { [void][W.U]::ShowWindow($h, 9); [void][W.U]::SetForegroundWindow($h) } else { [void](New-Object -ComObject WScript.Shell).AppActivate([int]$p[0].ProcessId) }
+  @{ abrir = $false } | ConvertTo-Json -Compress
+} else { @{ abrir = $true } | ConvertTo-Json -Compress }`, 30000).catch(() => null);
+    if (r && r.abrir === false) abrir = false;
+  }
+  if (abrir) spawn('vmconnect.exe', ['localhost', name, ...(edit ? ['/edit'] : [])], { detached: true, stdio: 'ignore' }).unref();
+  return true;
 }
 function openManager() { spawn('cmd.exe', ['/c', 'start', '', 'virtmgmt.msc'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); }
 

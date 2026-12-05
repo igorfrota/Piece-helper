@@ -507,7 +507,7 @@ const VMUI = (() => {
     document.querySelectorAll('[data-vmsel]').forEach((b) => (b.onclick = () => { if (S.sel === b.dataset.vmsel) return; S.sel = b.dataset.vmsel; redesenhar(); }));
     const A = {
       helper: async () => { if (await ask('Instalar o Piece Helper na VM?', `<p>A VM <b>${esc(v.name)}</b> vai ser desligada (salve o que estiver aberto nela), o Piece Helper deste PC é copiado para dentro dela, com atalho na área de trabalho, e a VM liga de novo. Se já tiver um lá, ele é atualizado para esta versão.</p><p>Dentro da VM, as contas da Steam são as que você logar lá.</p>`, 'Instalar')) run(V.installHelper(v.name), 'Piece Helper na VM'); },
-      res: async () => { if (await ask('Resolução da janela da VM', '<p>Feche a janela da VM que estiver aberta (isso não desliga a VM). Na janelinha que vai abrir, arraste o controle até a resolução que quiser (ex.: <b>1280 x 720</b>), marque <b>Salvar minhas configurações</b> e clique em <b>Conectar</b>.</p>', 'Abrir')) V.open(v.name, true); },
+      res: async () => { if (await ask('Resolução da janela da VM', '<p>A janela da VM que estiver aberta é fechada (a VM continua ligada) e o tamanho salvo antes é esquecido.</p><p>Na janelinha que vai abrir, arraste o controle até o tamanho que quiser (ex.: <b>1920 x 1080</b>, ou tudo para a direita para <b>tela cheia</b>), marque <b>Salvar minhas configurações</b> e clique em <b>Conectar</b>.</p>', 'Escolher o tamanho')) V.open(v.name, true); },
       gpuUpd: async () => { if (await ask('Atualizar os drivers da VM?', '<p>A VM vai ser desligada (salve o que estiver aberto nela) e os drivers atuais da placa são copiados de novo para dentro dela.</p>', 'Atualizar')) run(V.gpuUpdate(v.name), 'Atualizar drivers da VM'); },
       gpuRm: async () => { if (await ask('Tirar a placa da VM?', '<p>A VM vai ser desligada e volta a funcionar sem a placa de vídeo, como era antes. Os pontos de verificação voltam a ser como estavam.</p>', 'Tirar a placa')) run(V.gpuRemove(v.name), 'Tirar a placa da VM'); },
       repair: async () => { if (await ask('Consertar a VM?', `<p>Sem apagar nada da VM <b>${esc(v.name)}</b>, o Piece Helper: confere as configurações, liga as ferramentas da VM, coloca a placa de vídeo de novo, copia os drivers atuais, religa a internet, reaplica a correção da Steam (erro LoadLibrary) e atualiza o Piece Helper dentro dela.</p><p>A VM é desligada durante o conserto: salve o que estiver aberto nela.</p>`, 'Consertar')) run(V.repair(v.name), `Consertar a VM ${v.name}`); },
@@ -537,7 +537,7 @@ const VMUI = (() => {
     });
     on('vmMore', (e) => popMenu(e.currentTarget, [
       { title: '', items: [
-        v.state === 'Running' && { icon: SVG.resize, label: 'Resolução da janela', sub: 'Escolher o tamanho da tela da VM', run: A.res },
+        { icon: SVG.resize, label: 'Resolução da janela', sub: 'Escolher o tamanho da tela da VM', run: A.res },
         { icon: SVG.sliders, label: 'Processador e memória', sub: `Agora: ${v.cpus} núcleos · ${gb(v.ram)}`, run: () => tuneModal(v, r) },
       ] },
       { title: 'Manutenção', items: [
