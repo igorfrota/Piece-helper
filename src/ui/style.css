@@ -583,3 +583,4 @@ h3 svg { width: 18px; height: 18px; vertical-align: -3px; stroke: var(--gold); f
 .rt-n { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; color: #ecfdf5; background: rgba(16, 185, 129, .22); border: 1px solid rgba(52, 211, 153, .45); margin-top: 1px; }
 .rt-act { margin-top: 7px; display: flex; gap: 8px; flex-wrap: wrap; }
 .rt-act .btn svg { width: 14px; height: 14px; }
+.rt-note b { display: inline; margin: 0; }

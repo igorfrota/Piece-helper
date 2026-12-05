@@ -451,10 +451,12 @@ const VMUI = (() => {
   /* ---------- Modo VM ---------- */
   // Tutorial "Como ajustar a resolução": dois jeitos (janela simples e sessão avançada), com os botões que fazem
   // a parte do Piece Helper em cada passo.
-  function resTutorial(v, aba) {
-    const on = v.est === 'HvSocket';
+  async function resTutorial(v, aba, ativa) {
+    const on = v.est === 'HvSocket';           // configurada para tentar a sessão avançada
     const running = v.state === 'Running';
-    aba = aba || (on ? 'av' : 'simples');
+    // se a sessão avançada está funcionando de verdade agora (não basta estar configurada: sem senha ela não conecta)
+    if (ativa === undefined) { ativa = false; try { const lv = ((await call(V.live())) || []).find((x) => x.name === v.name); ativa = !!(lv && lv.state === 'Running' && lv.ess === 2); } catch { /* */ } }
+    aba = aba || (ativa ? 'av' : 'simples');
     const b = (id, txt, primary) => `<button class="btn small ${primary ? 'primary' : ''}" data-rt="${id}">${txt}</button>`;
     const passo = (n, html, acao) => `<li class="rt-step"><span class="rt-n">${n}</span><div>${html}${acao ? `<div class="rt-act">${acao}</div>` : ''}</div></li>`;
     const abrir = running ? b('abrir', `${SVG.screen}Abrir a janela da VM`) : b('ligar', `${SVG.play}Ligar e abrir a VM`);
@@ -462,24 +464,25 @@ const VMUI = (() => {
         ${passo(1, '<b>Abra a janela da VM</b> e entre no Windows dela.', abrir)}
         ${passo(2, 'Dentro da VM, clique com o <b>botão direito na área de trabalho</b> e escolha <b>Configurações de exibição</b>.')}
         ${passo(3, 'Em <b>Resolução da tela</b>, escolha o tamanho (ex.: <b>1920 x 1080</b>) e clique em <b>Manter alterações</b>.')}
-        ${passo(4, 'Quer a VM ocupando o monitor todo? Na janela da VM, menu <b>Exibir → Tela inteira</b>. Para sair, <b>Ctrl + Alt + Pause</b>.')}
+        ${passo(4, 'Quer a VM ocupando o monitor todo? Na janela da VM, menu <b>Exibir → Modo de Tela Inteira</b>. Para sair, <b>Ctrl + Alt + Pause</b>.')}
       </ol>
       ${v.vres && v.vres < 1920 ? `<div class="callout warn" style="margin-top:12px">${SVG.warn}<div><b>Essa VM está limitada a ${v.vres} pixels de largura</b><p>Por isso não aparecem resoluções maiores dentro dela. O Piece Helper libera até 1920 x 1080${running ? ' (a VM reinicia uma vez)' : ''}.</p><div class="rt-act">${b('liberar', 'Liberar até 1920 x 1080', true)}</div></div></div>` : ''}
-      ${on ? `<p class="fine" style="margin-top:12px">A sessão avançada está ligada nessa VM. Se a janela mostra <b>"A sessão foi desconectada"</b>, desligue para voltar à janela simples. ${b('sessOff', 'Desligar a sessão avançada')}</p>` : ''}`;
-    const av = `<ol class="rt-steps">
+      ${on && !ativa ? `<p class="fine" style="margin-top:12px">Essa VM está configurada para tentar a sessão avançada, mas sem senha no Windows dela a sessão avançada não conecta. Se a janela mostrar <b>"A sessão foi desconectada"</b>, desligue. ${b('sessOff', 'Desligar a sessão avançada')}</p>` : ''}`;
+    const av = `<div class="callout rt-note" style="margin:8px 0 0"><div><p><b>Só para quem usa senha no Windows da VM.</b> Nas VMs para jogar GC, que entram sem senha, use a <b>janela simples</b>: a resolução escolhida dentro da VM funciona igual.</p></div></div>
+      <ol class="rt-steps">
         ${passo(1, '<b>Crie uma senha</b> na conta do Windows da VM: dentro dela, Configurações → Contas → <b>Opções de entrada</b> → <b>Senha</b> → Adicionar. <span class="fine">VMs criadas pelo Piece Helper vêm sem senha, e sem senha a sessão avançada não conecta.</span>', running ? '' : abrir)}
         ${passo(2, 'Se você entra com <b>PIN</b>: na mesma tela, desligue <b>"Para maior segurança, permitir apenas a entrada do Windows Hello…"</b>.')}
-        ${passo(3, on ? '<b>Sessão avançada ligada</b> nessa VM. ✓' : '<b>Ligue a sessão avançada</b> nessa VM.', on ? '' : b('sessOn', 'Ligar a sessão avançada', true))}
+        ${passo(3, ativa ? '<b>Sessão avançada funcionando</b> nessa VM. ✓' : on ? '<b>Sessão avançada ligada</b> nessa VM (ela conecta depois dos passos 1 e 2).' : '<b>Ligue a sessão avançada</b> nessa VM.', on ? '' : b('sessOn', 'Ligar a sessão avançada', true))}
         ${passo(4, 'Abra a janela da VM: aparece a janelinha <b>Configuração de exibição</b>. Arraste o controle até o tamanho que quiser (tudo para a direita = <b>tela cheia</b>), marque <b>Salvar minhas configurações</b> e clique em <b>Conectar</b>.', on ? b('tamanho', `${SVG.resize}Escolher o tamanho agora`, true) : '')}
         ${passo(5, 'Entre com a <b>senha</b> (não com o PIN). Pronto: copiar e colar e o som também passam a funcionar pela janela.')}
       </ol>
       <p class="fine" style="margin-top:12px"><b>Apareceu "A sessão foi desconectada"?</b> A conta da VM está sem senha ou entrando com PIN. Faça os passos 1 e 2, ou volte para a janela simples. ${on ? b('sessOff', 'Desligar a sessão avançada') : ''}</p>`;
     const md = wmodal(`<h3>${SVG.resize} Como ajustar a resolução da VM</h3>
-      <p class="fine" style="margin:-4px 0 12px">Tem dois jeitos. A <b>janela simples</b> funciona em qualquer VM: a resolução é escolhida dentro dela, como num PC normal. A <b>sessão avançada</b> deixa escolher o tamanho por fora e liga copiar e colar e o som, mas precisa de senha na conta da VM.</p>
-      <div class="seg" style="margin-bottom:6px"><button data-aba="simples" aria-pressed="${aba === 'simples'}">Janela simples${!on ? ' (atual)' : ''}</button><button data-aba="av" aria-pressed="${aba === 'av'}">Sessão avançada${on ? ' (atual)' : ''}</button></div>
+      <p class="fine" style="margin:-4px 0 12px">Na <b>janela simples</b> (a das VMs sem senha, como as de jogar GC) a resolução é escolhida <b>dentro</b> da VM, como num PC normal. A <b>sessão avançada</b> deixa escolher o tamanho por fora, mas só funciona com senha no Windows da VM.</p>
+      <div class="seg" style="margin-bottom:6px"><button data-aba="simples" aria-pressed="${aba === 'simples'}">Janela simples${!ativa ? ' (usando agora)' : ''}</button><button data-aba="av" aria-pressed="${aba === 'av'}">Sessão avançada${ativa ? ' (usando agora)' : ''}</button></div>
       ${aba === 'simples' ? simples : av}
       <div class="modal-actions" style="margin-top:14px"><button class="btn ghost" data-close>Fechar</button></div>`);
-    md.el.querySelectorAll('[data-aba]').forEach((x) => (x.onclick = () => resTutorial(v, x.dataset.aba)));
+    md.el.querySelectorAll('[data-aba]').forEach((x) => (x.onclick = () => resTutorial(v, x.dataset.aba, ativa)));
     const acoes = {
       abrir: () => V.open(v.name, false),
       ligar: () => run(V.power(v.name, true), 'Ligar a VM', () => V.open(v.name, false)),
