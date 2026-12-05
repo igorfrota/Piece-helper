@@ -26,6 +26,7 @@ if ($o.module -and $svc) {
         gpu = ($g.Count -gt 0); gpuPath = $(if ($g.Count) { $g[0].InstancePath } else { $null });
         checkpoint = $_.CheckpointType.ToString(); autockpt = [bool]$_.AutomaticCheckpointsEnabled;
         stopAction = $_.AutomaticStopAction.ToString(); est = [string]$_.EnhancedSessionTransportType;
+        vres = $(try { [int](Get-VMVideo -VMName $_.Name -EA Stop).HorizontalResolution } catch { 0 });
         snaps = @(Get-VMSnapshot -VMName $_.Name -EA SilentlyContinue).Count }
     })
   } catch { $o.vmerror = $_.Exception.Message }
